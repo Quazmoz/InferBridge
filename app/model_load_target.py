@@ -322,6 +322,13 @@ def install_model_load_target_routing() -> None:
                             f"{cfg.name} is not converted yet. Downloading and converting first…",
                         )
                         await self._convert_task(model_id, current_device, load_after=False)
+                        if self.status_overrides.get(model_id, {}).get("status") in {
+                            "error",
+                            "cancelled",
+                        }:
+                            # A failed converter can leave IR files behind. Its terminal
+                            # status and actionable diagnostics take precedence over them.
+                            return
                         self._set_status(model_id, "loading")
                         _require_local_model(self, model_id, current_device)
 
@@ -337,12 +344,20 @@ def install_model_load_target_routing() -> None:
                         f"Compiling {cfg.name} for {current_device}. "
                         "The currently loaded model remains available…",
                     )
-                    replacement = await _build_engine_cancellation_safe(
-                        self,
-                        model_id,
-                        current_device,
-                        draft_model_path,
-                    )
+                    try:
+                        replacement = await _build_engine_cancellation_safe(
+                            self,
+                            model_id,
+                            current_device,
+                            draft_model_path,
+                        )
+                    except Exception:
+                        latest_target = targets.get(model_id, current_device)
+                        if latest_target == current_device:
+                            raise
+                        # A failed superseded compile must not discard a newer request.
+                        current_device = latest_target
+                        continue
 
                     latest_target = targets.get(model_id, current_device)
                     if latest_target != current_device:
@@ -458,7 +473,7 @@ def install_model_load_target_routing() -> None:
                 self.devices.pop(model_id, None)
                 message = self._record_load_failure(model_id, exc, current_device)
                 self._set_progress(model_id, "error", f"Load failed: {message}")
-                manager_module.logger.exception("Failed to load '%s': %s", model_id, message)
+                manager_module.logger.error("Failed to load '%s': %s", model_id, message)
                 self.emit_event("error", f"Failed to load {cfg.name}: {message}")
         finally:
             self.load_tasks.pop(model_id, None)
@@ -480,18 +495,6 @@ def install_model_load_target_routing() -> None:
         targets = _load_targets(self)
         loaded_engine = self.engines.get(model_id)
 
-        if loaded_engine is not None:
-            loaded_device = device_check.normalize_device(loaded_engine.device)
-            if loaded_device == target_device:
-                self._set_progress(
-                    model_id,
-                    "ready",
-                    f"{cfg.name} is already loaded on {loaded_device}.",
-                    percent=100,
-                )
-                self._clear_status(model_id)
-                return None
-
         existing = self.load_tasks.get(model_id)
         if existing and not existing.done():
             previous_target = targets.get(model_id)
@@ -509,6 +512,18 @@ def install_model_load_target_routing() -> None:
                     target_device,
                 )
             return existing
+
+        if loaded_engine is not None:
+            loaded_device = device_check.normalize_device(loaded_engine.device)
+            if loaded_device == target_device:
+                self._set_progress(
+                    model_id,
+                    "ready",
+                    f"{cfg.name} is already loaded on {loaded_device}.",
+                    percent=100,
+                )
+                self._clear_status(model_id)
+                return None
 
         draft_model_path = self._resolve_draft_model_path(model_id, draft_model)
         targets[model_id] = target_device

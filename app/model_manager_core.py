@@ -544,14 +544,14 @@ class ModelManager:
                                 # useful fixed deadline; the converter reports its own
                                 # progress and is bounded by the preparation watchdog.
                                 await self._convert_task(model_id, device, load_after=False)
+                                # Preserve the converter's terminal result even if an
+                                # old or partially replaced IR directory still exists.
+                                if self.status_overrides.get(model_id, {}).get("status") in {
+                                    "error",
+                                    "cancelled",
+                                }:
+                                    return
                                 if not registry.is_downloaded(cfg, BASE_DIR):
-                                    # The converter owns its terminal failure and log tail.
-                                    # Do not relabel it as loading or replace its error.
-                                    if (
-                                        self.status_overrides.get(model_id, {}).get("status")
-                                        == "error"
-                                    ):
-                                        return
                                     raise RuntimeError(
                                         f"Auto-conversion did not produce a complete model for '{cfg.name}'."
                                     )

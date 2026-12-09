@@ -6,6 +6,7 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.config import BASE_DIR, Settings
@@ -177,7 +178,8 @@ def test_loaded_model_remains_usable_while_replacement_compiles() -> None:
         assert entry["device"] == "NPU"
 
 
-def test_newest_device_request_retargets_in_flight_first_load() -> None:
+@pytest.mark.parametrize("first_build_fails", [False, True])
+def test_newest_device_request_retargets_in_flight_first_load(first_build_fails) -> None:
     first_build_started = threading.Event()
     release_first_build = threading.Event()
     build_devices: list[str] = []
@@ -195,6 +197,8 @@ def test_newest_device_request_retargets_in_flight_first_load() -> None:
                 first_build_started.set()
                 if not release_first_build.wait(timeout=5):
                     raise TimeoutError("Test did not release the first mock engine build")
+                if first_build_fails:
+                    raise RuntimeError("superseded GPU compile failed")
             return MockEngine(
                 model_id,
                 str(Path("models") / model_id),
@@ -222,3 +226,40 @@ def test_newest_device_request_retargets_in_flight_first_load() -> None:
         entry = _wait_for_device(client, "NPU")
         assert entry["device"] == "NPU"
         assert build_devices == ["GPU", "NPU"]
+
+
+def test_retarget_to_working_device_discards_in_flight_replacement() -> None:
+    replacement_started = threading.Event()
+    release_replacement = threading.Event()
+
+    with _client() as client:
+        first = client.post("/v1/models/load", json={"model": MODEL_ID, "device": "GPU"})
+        assert first.status_code == 200, first.text
+        _wait_for_device(client, "GPU")
+        _wait_for_load_task(client)
+        manager = client.app.state.manager
+        original_engine = manager.engines[MODEL_ID]
+        build_devices = []
+
+        def blocking_build(model_id, device, draft_model_path=None):
+            build_devices.append(device)
+            replacement_started.set()
+            if not release_replacement.wait(timeout=5):
+                raise TimeoutError("Test did not release replacement compile")
+            return MockEngine(model_id, str(Path("models") / model_id), device)
+
+        manager._build_engine = blocking_build
+        switch = client.post("/v1/models/load", json={"model": MODEL_ID, "device": "NPU"})
+        assert switch.status_code == 200, switch.text
+        try:
+            assert replacement_started.wait(timeout=2)
+            revert = client.post("/v1/models/load", json={"model": MODEL_ID, "device": "GPU"})
+            assert revert.status_code == 200, revert.text
+        finally:
+            release_replacement.set()
+
+        entry = _wait_for_load_task(client)
+        assert entry["device"] == "GPU"
+        assert entry["status"] == "loaded"
+        assert manager.engines[MODEL_ID] is original_engine
+        assert build_devices == ["NPU"]
