@@ -1,11 +1,12 @@
 import asyncio
 import contextlib
 import logging
+import threading
 from types import SimpleNamespace
 
 import pytest
 
-from app import model_manager_core
+from app import model_library, model_load_safety, model_manager_core
 from app.config import Settings
 from app.model_manager import ModelManager
 from app.model_registry import ModelConfig
@@ -259,5 +260,93 @@ def test_cancelled_status_is_serialized_and_retry_requeues(tmp_path, monkeypatch
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_conversion_owns_model_through_metadata_finalization(tmp_path, monkeypatch, cancel):
+    async def scenario():
+        models_file = tmp_path / "models.json"
+        models_file.write_text("{}\n", encoding="utf-8")
+        manager = ModelManager(
+            Settings(
+                models_file=models_file,
+                models_dir=tmp_path / "models",
+                cache_dir=tmp_path / "cache",
+                benchmark_results_file=tmp_path / "benchmarks.json",
+                force_mock=True,
+                device="CPU",
+            )
+        )
+        cfg = ModelConfig(
+            id="finalizing-model",
+            name="Finalizing Model",
+            description="",
+            backend="openvino-genai",
+            model_path=str(tmp_path / "models" / "finalizing-model"),
+            source_model="example/model",
+            weight_format="int4",
+            recommended_device="CPU",
+            max_context_len=2048,
+            max_output_tokens=512,
+        )
+        manager.catalog[cfg.id] = cfg
+        started = threading.Event()
+        release = threading.Event()
+        proc = Process(returncode=0)
+        proc.stdout = None
+        proc.stderr = None
+
+        async def launch(*_args, **_kwargs):
+            return proc
+
+        async def read_stream(*_args):
+            return []
+
+        def record_metadata(*_args):
+            started.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("Test did not release metadata writer")
+
+        monkeypatch.setattr(model_manager_core.registry, "is_downloaded", lambda *_: True)
+        monkeypatch.setattr(model_manager_core.asyncio, "create_subprocess_exec", launch)
+        monkeypatch.setattr(manager, "_read_conversion_stream", read_stream)
+        monkeypatch.setattr(model_library, "record_conversion_metadata", record_metadata)
+        monkeypatch.setattr(model_load_safety, "record_load_profile", lambda *_a, **_k: None)
+        monkeypatch.setattr(manager.advisor, "measure_converted_size", lambda *_: None)
+
+        task = manager.schedule_convert(cfg.id, weight_format="int4", load_after=False)
+        assert task is not None
+        try:
+            assert await asyncio.to_thread(started.wait, 2)
+            assert manager.convert_tasks[cfg.id] is task
+            assert manager.progress[cfg.id]["phase"] == "finalizing"
+            assert manager.schedule_load(cfg.id, "CPU") is task
+            assert manager.schedule_convert(cfg.id, weight_format="int4", load_after=False) is task
+            with pytest.raises(ValueError, match="still being prepared"):
+                manager.delete(cfg.id)
+            if cancel:
+                task.cancel()
+                await asyncio.sleep(0)
+                assert not task.done()
+                assert manager.convert_tasks[cfg.id] is task
+        finally:
+            release.set()
+
+        if cancel:
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert manager.status_overrides[cfg.id]["status"] == "cancelled"
+            assert cfg.id not in manager.load_tasks
+        else:
+            await task
+            await asyncio.sleep(0)
+            load = manager.load_tasks.get(cfg.id)
+            if load is not None:
+                await load
+            assert manager.devices[cfg.id] == "CPU"
+        assert cfg.id not in manager.convert_tasks
+        await manager.shutdown()
 
     asyncio.run(scenario())

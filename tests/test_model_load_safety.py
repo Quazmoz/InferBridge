@@ -191,6 +191,7 @@ def test_load_after_waits_for_npu_profile_marker(monkeypatch, tmp_path) -> None:
     manager = object.__new__(ModelManager)
     manager.catalog = {cfg.id: cfg}
     manager.status_overrides = {}
+    manager.progress = {}
     manager.settings = SimpleNamespace()
     manager.advisor = SimpleNamespace(measure_converted_size=lambda _cfg: None)
     scheduled = []

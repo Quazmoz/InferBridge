@@ -191,6 +191,12 @@ def install_model_cancellation_manager_extension() -> None:
                 )
 
             cancel_mode = str(capability["cancel_mode"])
+            # Suppress only this operation's deferred load before yielding. An older
+            # cancellation must never erase a newer conversion's follow-up.
+            callbacks = getattr(self, "_post_conversion_callbacks", {})
+            if callbacks.get(model_id) is task:
+                callbacks.pop(model_id, None)
+                getattr(self, "_post_conversion_loads", {}).pop(model_id, None)
             task.cancel()
             try:
                 await task
@@ -198,12 +204,6 @@ def install_model_cancellation_manager_extension() -> None:
                 pass
             except Exception:  # noqa: BLE001 - task state below is authoritative and sanitized
                 logger.exception("Model preparation raised while cancelling '%s'", model_id)
-
-            # Deferred post-conversion loads must never survive an explicit cancellation.
-            for attr in ("_post_conversion_loads", "_post_conversion_callbacks"):
-                mapping = getattr(self, attr, None)
-                if isinstance(mapping, dict):
-                    mapping.pop(model_id, None)
 
             latest_operation_id, latest_phase, _ = _progress_identity(self, model_id)
             if latest_operation_id == operation_id and latest_phase in {"ready", "error"}:

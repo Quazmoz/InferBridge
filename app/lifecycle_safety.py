@@ -94,7 +94,10 @@ def install_model_lifecycle_safety() -> None:
                 return
 
             status = self.status_overrides.get(model_id, {}).get("status")
-            if status == "error":
+            if status in {"error", "cancelled"}:
+                return
+            if _active(self.convert_tasks.get(model_id)) or _active(self.load_tasks.get(model_id)):
+                # A newer operation supersedes this completed conversion's deferred intent.
                 return
 
             try:
@@ -187,6 +190,13 @@ def install_model_lifecycle_safety() -> None:
                     None,
                 )
             return existing
+
+        if _active(self.load_tasks.get(model_id)):
+            raise ValueError(f"Model '{model_id}' is still loading. Wait before converting.")
+        if model_id in self.engines:
+            raise ValueError(
+                f"Model '{model_id}' is loaded. Unload it before converting or replacing its files."
+            )
 
         # Reset stale elapsed time/logs from a prior attempt. The converter will
         # populate a fresh bounded log immediately after it is queued.

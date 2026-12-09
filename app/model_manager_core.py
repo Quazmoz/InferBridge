@@ -769,7 +769,10 @@ class ModelManager:
                 logger.exception("Failed to convert '%s': %s", model_id, message)
                 self.emit_event("error", f"Conversion failed for {cfg.name}: {message}")
         finally:
-            self.convert_tasks.pop(model_id, None)
+            # Composed conversions run inside a watchdog child task. The scheduler's
+            # outer task owns the operation through catalog and metadata finalization.
+            if self.convert_tasks.get(model_id) is asyncio.current_task():
+                self.convert_tasks.pop(model_id, None)
 
     async def _terminate_conversion_process(self, proc: asyncio.subprocess.Process) -> None:
         """Terminate the converter and its Optimum child process tree."""
@@ -836,6 +839,9 @@ class ModelManager:
         existing = self.convert_tasks.get(model_id)
         if existing and not existing.done():
             return existing
+        loading = self.load_tasks.get(model_id)
+        if loading and not loading.done():
+            raise ValueError(f"Model '{model_id}' is still loading. Wait before converting.")
 
         cfg = self.catalog[model_id]
         if registry.is_downloaded(cfg, BASE_DIR) and not weight_format:
@@ -860,6 +866,12 @@ class ModelManager:
             )
         )
         self.convert_tasks[model_id] = task
+
+        def release_conversion(done: asyncio.Task) -> None:
+            if self.convert_tasks.get(model_id) is done:
+                self.convert_tasks.pop(model_id, None)
+
+        task.add_done_callback(release_conversion)
         return task
 
     # --- unload / delete ---------------------------------------------------

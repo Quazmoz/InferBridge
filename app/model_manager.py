@@ -493,7 +493,7 @@ class ModelManager(_CoreModelManager):
         # The core lifecycle converts failures into a persisted error state instead
         # of re-raising. An older IR directory can still exist after a failed
         # requantization, so never relabel or re-certify it as the requested format.
-        if self.status_overrides.get(model_id, {}).get("status") == "error":
+        if self.status_overrides.get(model_id, {}).get("status") in {"error", "cancelled"}:
             return
         # A direct call can discover an already-converted model after scheduling. Do
         # not retroactively stamp portable defaults onto an artifact we did not create.
@@ -515,11 +515,19 @@ class ModelManager(_CoreModelManager):
             _core.logger.error("Conversion produced no usable OpenVINO IR for '%s'", model_id)
             return
 
+        self._set_status(model_id, "converting")
+        self._set_progress(model_id, "finalizing", f"Recording compatibility for {cfg.name}…")
+        loop = asyncio.get_running_loop()
         if weight_format and cfg.weight_format != weight_format:
             try:
-                cfg = await asyncio.to_thread(
-                    self._persist_converted_weight_format, model_id, weight_format
+                worker = loop.run_in_executor(
+                    None, self._persist_converted_weight_format, model_id, weight_format
                 )
+                cfg, cancelled = await self._await_resilient_future(worker)
+                if cancelled is not None:
+                    self._set_status(model_id, "cancelled")
+                    self._set_progress(model_id, "cancelled", f"Conversion cancelled for {cfg.name}.")
+                    raise cancelled
             except Exception as exc:  # noqa: BLE001 - surface persistence failure safely
                 message = (
                     "Converted model files were created, but the model catalog could not be "
@@ -536,21 +544,30 @@ class ModelManager(_CoreModelManager):
         try:
             from app.model_library import record_conversion_metadata
 
-            await asyncio.to_thread(record_conversion_metadata, cfg, self.settings)
-            await asyncio.to_thread(
-                model_load_safety.record_load_profile,
-                cfg,
-                BASE_DIR,
-                weight_format=effective_format,
-                group_size=group_size,
-                ratio=ratio,
-                sym=sym,
-            )
+            def record_metadata() -> None:
+                record_conversion_metadata(cfg, self.settings)
+                model_load_safety.record_load_profile(
+                    cfg,
+                    BASE_DIR,
+                    weight_format=effective_format,
+                    group_size=group_size,
+                    ratio=ratio,
+                    sym=sym,
+                )
+
+            worker = loop.run_in_executor(None, record_metadata)
+            _, cancelled = await self._await_resilient_future(worker)
+            if cancelled is not None:
+                self._set_status(model_id, "cancelled")
+                self._set_progress(model_id, "cancelled", f"Conversion cancelled for {cfg.name}.")
+                raise cancelled
         except Exception:  # noqa: BLE001 - metadata must not fail a successful conversion
             _core.logger.exception(
                 "Could not record conversion compatibility metadata for '%s'", model_id
             )
 
+        self._clear_status(model_id)
+        self._set_progress(model_id, "ready", f"Converted {cfg.name} to OpenVINO IR.", percent=100)
         if load_after:
             self.schedule_load(model_id, device)
 

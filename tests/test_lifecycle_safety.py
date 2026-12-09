@@ -174,3 +174,27 @@ def test_shutdown_does_not_start_a_deferred_load() -> None:
         assert MODEL_ID not in manager.engines
 
     asyncio.run(scenario())
+
+
+def test_conversion_rejects_active_load_without_resetting_progress() -> None:
+    async def scenario() -> None:
+        manager = _manager()
+        release = asyncio.Event()
+        task = asyncio.create_task(release.wait())
+        manager.load_tasks[MODEL_ID] = task
+        manager._set_status(MODEL_ID, "loading")
+        manager._set_progress(MODEL_ID, "loading", "Compiling model")
+        before = dict(manager.progress[MODEL_ID])
+        try:
+            with pytest.raises(ValueError, match="still loading"):
+                manager.schedule_convert(MODEL_ID, weight_format="int4")
+            assert manager.progress[MODEL_ID] == before
+            assert manager.load_tasks[MODEL_ID] is task
+            assert MODEL_ID not in manager.convert_tasks
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            await manager.shutdown()
+
+    asyncio.run(scenario())
