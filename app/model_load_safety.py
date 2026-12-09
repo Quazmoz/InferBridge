@@ -213,8 +213,8 @@ def safe_load_device(
     if direct_base == "NPU" and not parsed.devices:
         raise RuntimeError(
             f"{cfg.name} was not converted with a verified NPU-compatible INT4 profile. "
-            "Delete and reconvert it with the default INT4 settings "
-            "(symmetric, ratio 1.0, group size 128) before loading it on NPU."
+            "Reconvert it for NPU with symmetric INT4, ratio 1.0 and channel-wise "
+            "group size -1, or load it on GPU or CPU instead."
         )
 
     if parsed.devices:

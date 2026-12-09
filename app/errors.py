@@ -136,6 +136,7 @@ NPU_DRIVER_DOWNLOAD_URL = (
     else "https://www.intel.com/content/www/us/en/download/794734/intel-npu-driver-windows.html"
 )
 NPU_COMPILE_REJECTED = "npu_compile_rejected"
+NPU_PROFILE_UNVERIFIED = "npu_profile_unverified"
 KV_CACHE_PRECISION_REJECTED = "kv_cache_precision_rejected"
 
 
@@ -164,8 +165,17 @@ def _is_combined_device(device: str | None) -> bool:
     return text == "AUTO" or text.split(":", 1)[0] in {"AUTO", "MULTI", "HETERO"}
 
 
+def _is_unverified_npu_profile(exc: BaseException) -> bool:
+    return (
+        "not converted with a verified npu-compatible int4 profile"
+        in _exception_chain_text(exc).lower()
+    )
+
+
 def model_load_error_code(exc: BaseException, *, device: str | None) -> str | None:
     """A stable code for load failures that have one-click recovery actions."""
+    if _is_unverified_npu_profile(exc):
+        return NPU_PROFILE_UNVERIFIED
     if is_npu_compile_rejection(exc, device=device):
         return NPU_COMPILE_REJECTED
     if format_kv_cache_precision_error(exc) is not None:
@@ -200,17 +210,22 @@ def load_recovery_actions(
     """One-click next steps the UI can offer for a classified load failure."""
     if code == COMBINED_DEVICE_FAILED:
         return _combined_fallback_actions(device, available_devices)
-    if code != NPU_COMPILE_REJECTED:
+    if code not in {NPU_COMPILE_REJECTED, NPU_PROFILE_UNVERIFIED}:
         return []
-    actions: list[dict[str, object]] = [
-        {
-            "id": "update_npu_driver",
-            "label": "Update Intel NPU driver",
-            "url": NPU_DRIVER_DOWNLOAD_URL,
-        }
-    ]
-    if any(str(item).upper().split(".", 1)[0] == "GPU" for item in available_devices):
+    actions: list[dict[str, object]] = []
+    if code == NPU_COMPILE_REJECTED:
+        actions.append(
+            {
+                "id": "update_npu_driver",
+                "label": "Update Intel NPU driver",
+                "url": NPU_DRIVER_DOWNLOAD_URL,
+            }
+        )
+    available = {str(item).upper().split(".", 1)[0] for item in available_devices}
+    if "GPU" in available:
         actions.append({"id": "load_gpu", "label": "Load on GPU instead", "device": "GPU"})
+    elif code == NPU_PROFILE_UNVERIFIED and "CPU" in available:
+        actions.append({"id": "load_cpu", "label": "Load on CPU instead", "device": "CPU"})
     if str(weight_format).lower() == "int4" and has_source_model:
         actions.append(
             {
@@ -282,10 +297,12 @@ def format_model_load_error(exc: BaseException, *, device: str | None = None) ->
             "No complete converted OpenVINO model files were found. Use the Model Library "
             "to convert or repair this model before loading it."
         )
-    if "not converted with a verified npu-compatible int4 profile" in chain:
+    if _is_unverified_npu_profile(exc):
         return (
             "This INT4 model has no verified NPU-compatible conversion profile. "
-            "Reconvert it with symmetric INT4, ratio 1.0 and group size 128, then retry NPU."
+            "InferBridge blocked the load before NPU compilation. Reconvert for NPU "
+            "with symmetric INT4, ratio 1.0 and channel-wise group size -1, or load "
+            "on an available GPU or CPU instead. InferBridge has not switched devices."
         )
     return (
         "Model loading failed. Check that the requested device is available and the converted "

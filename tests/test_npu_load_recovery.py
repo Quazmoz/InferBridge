@@ -189,8 +189,15 @@ def _settings(tmp_path: Path) -> Settings:
     )
 
 
-def test_failed_npu_load_exposes_one_click_recoveries(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("legacy_artifact", [False, True])
+def test_failed_npu_load_exposes_one_click_recoveries(
+    tmp_path, monkeypatch, legacy_artifact
+) -> None:
     def reject(**_kwargs):
+        if legacy_artifact:
+            model_load_safety.safe_load_device(
+                _cfg(), tmp_path, "NPU", available=["CPU", "GPU", "NPU"]
+            )
         raise RuntimeError(ISSUE_65)
 
     monkeypatch.setattr("app.model_manager_core.create_engine", reject)
@@ -205,12 +212,15 @@ def test_failed_npu_load_exposes_one_click_recoveries(tmp_path, monkeypatch) -> 
                 break
             time.sleep(0.05)
         assert entry["status"] == "error"
-        assert entry["error_code"] == errors.NPU_COMPILE_REJECTED
-        assert [row["id"] for row in entry["recovery_actions"]] == [
-            "update_npu_driver",
-            "load_gpu",
-            "reconvert_npu",
-        ]
+        expected_code = (
+            errors.NPU_PROFILE_UNVERIFIED if legacy_artifact else errors.NPU_COMPILE_REJECTED
+        )
+        expected_actions = ["load_gpu", "reconvert_npu"]
+        if not legacy_artifact:
+            expected_actions.insert(0, "update_npu_driver")
+        assert entry["error_code"] == expected_code
+        assert [row["id"] for row in entry["recovery_actions"]] == expected_actions
+        assert "group size -1" in entry["error"]
         assert "known issue" not in entry["error"]
         assert entry["npu_note"] and "Phi-4 Mini" in entry["npu_note"]
         row = next(
@@ -218,9 +228,30 @@ def test_failed_npu_load_exposes_one_click_recoveries(tmp_path, monkeypatch) -> 
             for item in client.get("/v1/models").json()["data"]
             if item["id"] == "phi-4-mini-int4"
         )
-        assert row["error_code"] == errors.NPU_COMPILE_REJECTED
+        assert row["error_code"] == expected_code
         assert row["recovery_actions"] == ["load_gpu", "reconvert_npu"]
-        assert "ZE_RESULT_ERROR_INVALID_ARGUMENT" in row["error"]
+        if legacy_artifact:
+            assert "before NPU compilation" in row["error"]
+            assert "ZE_RESULT_ERROR_INVALID_ARGUMENT" not in row["error"]
+        else:
+            assert "ZE_RESULT_ERROR_INVALID_ARGUMENT" in row["error"]
+
+
+def test_unverified_profile_recovery_does_not_require_a_driver_update() -> None:
+    actions = errors.load_recovery_actions(
+        errors.NPU_PROFILE_UNVERIFIED,
+        weight_format="int4",
+        has_source_model=True,
+        available_devices=["CPU", "NPU"],
+    )
+    assert [row["id"] for row in actions] == ["load_cpu", "reconvert_npu"]
+    assert actions[1]["convert"]["group_size"] == -1
+    assert not errors.load_recovery_actions(
+        errors.NPU_PROFILE_UNVERIFIED,
+        weight_format="int4",
+        has_source_model=False,
+        available_devices=["NPU"],
+    )
 
 
 def test_model_rows_without_errors_keep_their_shape(tmp_path) -> None:

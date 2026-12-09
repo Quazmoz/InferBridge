@@ -59,7 +59,7 @@ def test_direct_npu_rejects_legacy_untracked_int4_before_native_load(tmp_path) -
     cfg = _config(tmp_path)
     _mark_converted(cfg, tmp_path)
 
-    with pytest.raises(RuntimeError, match="Delete and reconvert"):
+    with pytest.raises(RuntimeError, match="verified NPU-compatible INT4 profile"):
         model_load_safety.safe_load_device(cfg, tmp_path, "NPU", available=["CPU", "NPU"])
 
 
@@ -112,7 +112,7 @@ def test_tampered_profile_is_revalidated_before_npu_load(tmp_path) -> None:
         encoding="utf-8",
     )
 
-    with pytest.raises(RuntimeError, match="Delete and reconvert"):
+    with pytest.raises(RuntimeError, match="verified NPU-compatible INT4 profile"):
         model_load_safety.safe_load_device(cfg, tmp_path, "NPU", available=["CPU", "NPU"])
 
 
@@ -130,7 +130,7 @@ def test_reconversion_invalidates_previous_npu_profile(tmp_path) -> None:
 
     model_load_safety.invalidate_load_profile(cfg, tmp_path)
 
-    with pytest.raises(RuntimeError, match="Delete and reconvert"):
+    with pytest.raises(RuntimeError, match="verified NPU-compatible INT4 profile"):
         model_load_safety.safe_load_device(cfg, tmp_path, "NPU", available=["CPU", "NPU"])
 
 
