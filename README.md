@@ -10,7 +10,7 @@ InferBridge is an open-source local AI workstation and inference server powered 
 [![Linux x86_64 development](https://img.shields.io/badge/Linux-x86__64%20dev-FCC624)](docs/LINUX.md)
 [![OpenVINO GenAI](https://img.shields.io/badge/Inference-OpenVINO%20GenAI-0068B5)](docs/DEVICE_SUPPORT.md)
 
-**[Download stable](https://github.com/Quazmoz/InferBridge/releases/latest) · [Preview builds](https://github.com/Quazmoz/InferBridge/releases) · [Quickstart](QUICKSTART.md) · [API reference](docs/API_CONTRACT.md) · [Report an issue](https://github.com/Quazmoz/InferBridge/issues)**
+**[Windows stable download](https://github.com/Quazmoz/InferBridge/releases/latest) · [Windows preview builds](https://github.com/Quazmoz/InferBridge/releases) · [Linux development downloads](#linux-development-downloads) · [Quickstart](QUICKSTART.md) · [API reference](docs/API_CONTRACT.md)**
 
 > This README describes the `dev` branch. The published stable Windows binaries are browser-first; the native Windows screenshots show the newer development experience. Check [download and release status](#download-and-release-status) before selecting a build.
 
@@ -39,7 +39,12 @@ No Docker, Electron, WebView2-based primary UI or Node frontend build is require
 - [Development and verification](#development-and-verification)
 - [Contributing and support](#contributing-and-support)
 
+<a name="project-and-release-status"></a>
+<a name="installation-options"></a>
+
 ## Download and release status
+
+Release snapshot (December 10, 2026): the source version is `1.1.1-dev.1` ([version metadata](app/version.py)); GitHub's latest stable release is `v1.0.0`. Check [Releases](https://github.com/Quazmoz/InferBridge/releases) for newer downloads.
 
 | Channel | Availability | Experience |
 | --- | --- | --- |
@@ -48,6 +53,9 @@ No Docker, Electron, WebView2-based primary UI or Node frontend build is require
 | **Microsoft Store** | [Product 9PJ0NSD01070](https://apps.microsoft.com/detail/9PJ0NSD01070) | Intended native-first distribution; publication and certification are not confirmed. |
 | **Linux x86_64** | [Development workflow artifacts](https://github.com/Quazmoz/InferBridge/actions/workflows/linux-distribution.yml) | Browser UI, private runtime, portable tarball and distribution packages. Choose a successful `dev` run. |
 | **Source** | [Current development tree](https://github.com/Quazmoz/InferBridge/tree/dev) | Latest implementation; not equivalent to any previously published or qualified binary. |
+
+<a name="windows-installer"></a>
+<a name="portable-zip"></a>
 
 ### Windows installer and portable ZIP
 
@@ -73,17 +81,28 @@ The 1.1.0 source baseline introduced native-first packaging, but it is not the l
 
 See [Store packaging and certification](docs/MICROSOFT_STORE.md) for the fix, evidence and outstanding candidate checks. When published, the Store edition uses Store-managed updates.
 
+<a name="linux-x86_64-development-download"></a>
+<a name="experimental-linux"></a>
+
 ### Linux development downloads
 
-Download the `InferBridge-linux-x86_64-development` artifact from a successful [Linux distribution workflow](https://github.com/Quazmoz/InferBridge/actions/workflows/linux-distribution.yml) run on `dev` (GitHub sign-in required; artifacts expire). Unzip it, verify the included SHA-256 checksums and choose the appropriate package. The packages bundle a private Python runtime and OpenVINO dependencies.
+Download the `InferBridge-linux-x86_64-development` artifact from a successful [Linux distribution workflow](https://github.com/Quazmoz/InferBridge/actions/workflows/linux-distribution.yml) run on `dev` (GitHub sign-in required; artifacts expire). Unzip it, verify the included SHA-256 checksums and choose the appropriate package. The packages bundle a private Python runtime and OpenVINO dependencies. Artifact retention is seven days; do not assume the most recent run succeeded or that an older artifact is still available.
 
 | Format | Installation |
 | --- | --- |
-| `.deb` | Ubuntu / Debian, via `apt` |
-| `.rpm` | Fedora, via `dnf` |
+| `.deb` | Ubuntu / Debian: `sudo apt install ./<package>.deb` |
+| `.rpm` | Fedora: `sudo dnf install ./<package>.rpm` |
 | Portable `.tar.gz` | Extract and run `./InferBridge`; no administrator rights needed for the application itself. |
 
+Replace `<package>` with the downloaded filename. In the extracted artifact directory, verify the checksum file before installing or extracting the selected archive:
+
+```bash
+sha256sum -c InferBridge-*-linux-SHA256SUMS.txt
+```
+
 Launch installed packages with `inferbridge`. The portable launcher supports `./InferBridge install` for per-user menu entries. Stop the installed application with `inferbridge stop` or the Quit menu entry. Required host libraries and driver setup are in the [Linux guide](docs/LINUX.md).
+
+<a name="download-install-choose-a-model-and-chat"></a>
 
 ## Get started
 
@@ -96,6 +115,21 @@ Launch installed packages with `inferbridge`. The portable launcher supports `./
 5. Send a prompt in Chat. Use Benchmark Lab to compare device/model configurations and Local API to connect external clients.
 
 See the [first-run guide](docs/FIRST_RUN.md). Gated models require accepted Hugging Face terms and an appropriate access token.
+
+### Starter models
+
+These IDs are present in the development catalog. Start with a small model; a catalog entry is not a guarantee of hardware compatibility.
+
+| Model ID | Role | Starting point |
+| --- | --- | --- |
+| `tinyllama-1.1b-chat-fp16` | Chat | Small FP16 validation model; CPU for an initial baseline. |
+| `tinyllama-1.1b-chat-int4` | Chat | Compact INT4 alternative; check NPU artifact compatibility before targeting NPU. |
+| `bge-small-en-v1.5` | Embeddings | CPU baseline for English semantic search. |
+| `bge-reranker-base` | Reranking | CPU baseline for ranking retrieved text. |
+
+See the [catalog](models.json), [model library](docs/MODEL_LIBRARY.md) and [reranker guide](docs/RERANK.md). Load the embedding or reranker role separately from the chat model; one resident model per role does not imply all three fit in memory or can share the NPU.
+
+<a name="source-setup-on-windows"></a>
 
 ### Run from source
 
@@ -120,7 +154,7 @@ chmod +x setup.sh start_server.sh setup/*.sh setup/linux/*.sh
 ./start_server.sh --mock
 ```
 
-Open `http://127.0.0.1:8000`. Mock mode exercises API and UI behavior without real model inference; it is not a hardware benchmark. Stop the mock server before starting the real server.
+Open `http://127.0.0.1:8000` (or the URL printed by the server). Mock mode exercises API and UI behavior without real model inference; it is not a hardware benchmark. Stop the mock server before starting the real server.
 
 Discover devices and run a small real model on Windows:
 
@@ -153,6 +187,8 @@ See [Quickstart](QUICKSTART.md) for complete setup, gated access and troubleshoo
 
 Linux binaries require glibc 2.35 or newer; Alpine/musl is unsupported. Linux CPU inference does not require an Intel processor (the CI CPU probe ran on AMD EPYC). RAM and disk needs depend on the model, precision, context size and conversion workflow; use the hardware advisor rather than assuming a universal minimum.
 
+<a name="device-behavior"></a>
+
 ### Choose a device
 
 | Device expression | Behavior |
@@ -169,11 +205,13 @@ Discover actual targets using System Doctor, `--check-devices` or `GET /v1/devic
 
 ### Context, memory and quantization
 
-The per-model context editor on `dev` supports presets and custom values within validated model/runtime bounds, memory estimates and trial warnings above conservative recommendations. Explicit FP16, INT8 and INT4 KV-cache settings are available for direct CPU/GPU targets; NPU and combined targets use automatic KV-cache precision. Larger NPU contexts may require expensive recompilation and more memory. Model-weight quantization is separate from KV-cache precision.
+The per-model context editor on `dev` supports presets and custom values within validated model/runtime bounds, memory estimates and trial warnings above conservative recommendations. Explicit FP16, INT8 and INT4 KV-cache settings are available for direct CPU/GPU targets; NPU and combined targets use automatic KV-cache precision. Larger NPU contexts may require expensive recompilation and more memory. Model-weight quantization is separate from KV-cache precision. The context editor has a hard cap of 262,144 tokens and also respects known model architecture limits; neither is a promise that the hardware can run at that size. Older or unverified INT4 artifacts may be rejected on direct NPU loads; use the documented recovery/reconversion flow or choose a compatible CPU/GPU target.
 
 Start with recommended settings; increase context incrementally and benchmark on your hardware. Never advertise a context window to an agent that the loaded model cannot actually serve.
 
 Read [Device support](docs/DEVICE_SUPPORT.md), [Context and memory](docs/CONTEXT_AND_MEMORY.md), [Quantization](docs/QUANTIZATION.md) and [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md).
+
+<a name="implemented-capabilities"></a>
 
 ## Capabilities
 
@@ -190,6 +228,9 @@ This describes the current source tree, not a promise that every feature exists 
 | System Doctor and storage | Runtime/device discovery, hardware advice, operations monitoring, diagnostics, model/cache inventory and confirmed cleanup. |
 | Local API | Live endpoint and loaded-model discovery, self-test, client setup guides and supported native one-click integrations. |
 | Desktop operation | Windows tray, native WinUI, browser UI, health probes, authenticated LAN settings and controlled shutdown. |
+
+<a name="visual-preview"></a>
+<a name="video-walkthrough"></a>
 
 ### Screenshots and walkthrough
 
@@ -219,7 +260,7 @@ Native Windows UI (development builds):
 
 ## Connect your applications
 
-InferBridge implements a practical subset of the OpenAI API plus local management endpoints. It is not a complete substitute for every OpenAI service or model capability.
+InferBridge implements a practical subset of the OpenAI API plus local management endpoints. It is not a complete substitute for every OpenAI service or model capability. Function-tool compatibility and structured output are model/runtime dependent; tool execution belongs to the client, and accepting a schema does not guarantee strict conformance. Validate generated arguments and outputs before use.
 
 Open **Local API** in the native app or **Generation Settings → Local API** in the browser. Copy the active Base URL (including `/v1`), exact loaded model ID and API-key settings. A typical local Base URL is `http://127.0.0.1:8000/v1`, but packaged builds may select another port.
 
@@ -279,6 +320,8 @@ print()
 
 The non-empty `not-required` value is only a placeholder for an unauthenticated loopback server. Use the actual configured key for protected endpoints. Never commit credentials.
 
+<a name="api-overview"></a>
+
 ### Integrations and API surface
 
 | Client / workflow | Getting connected |
@@ -337,6 +380,8 @@ The native and browser UIs share the Python engine. Model state, credentials, in
 
 See [Desktop architecture](docs/DESKTOP_ARCHITECTURE.md), [native parity](docs/NATIVE_FEATURE_PARITY.md) and [browser architecture](docs/BROWSER_UI_ARCHITECTURE.md) for implementation details and intentional differences.
 
+<a name="security-and-privacy"></a>
+
 ## Security and local data
 
 - The server binds to `127.0.0.1` by default. Deliberate LAN access requires authentication; restrict it with the host firewall and use a trusted private network. Do not expose InferBridge directly to the public internet. See [LAN access](docs/LAN_ACCESS.md).
@@ -345,6 +390,8 @@ See [Desktop architecture](docs/DESKTOP_ARCHITECTURE.md), [native parity](docs/N
 - Browser history stays in the browser; native saved conversation history is opt-in and local to the native client. There is no automatic history sync.
 - Diagnostic exports are designed to exclude prompts, chat history, model weights and secrets. Review reports before sharing. See [Diagnostics](docs/DIAGNOSTICS.md).
 - Model deletion and storage cleanup use managed paths and lifecycle checks; do not manually remove data during active operations.
+
+<a name="data-paths-and-compatibility"></a>
 
 ### Data locations
 
@@ -357,9 +404,9 @@ See [Desktop architecture](docs/DESKTOP_ARCHITECTURE.md), [native parity](docs/N
 
 Models, Hugging Face and compiled caches, logs, settings and benchmarks are separated. Normal upgrades preserve mutable data; consult the platform-specific uninstall guide before deleting it. Releases from v0.7.0 recognize legacy `OpenVINOWindowsLLM` paths without silently moving large model files. Legacy `OV_LLM_*` settings, `ov-llm` commands and the Python package name `openvino-windows-llm` remain supported.
 
-### Configure a fixed local endpoint
+### Fixed port for the installed Windows desktop application
 
-For a source server, use launcher flags or `OV_LLM_*` environment variables. For the packaged Windows tray/engine, fully quit the existing tray process before setting a fixed port:
+For a source server, use launcher flags or `OV_LLM_*` environment variables (for example `OV_LLM_HOST=127.0.0.1`, `OV_LLM_PORT=8000`, `OV_LLM_DEVICE=CPU`; see [.env.example](.env.example)). For the packaged Windows tray/engine, fully quit the existing tray process before setting a fixed port:
 
 ```powershell
 $env:OV_LLM_PORT = "8123"
@@ -381,6 +428,8 @@ See [.env.example](.env.example), [Data paths](docs/DATA_PATHS.md), [Storage man
 | Operations and troubleshooting | [Data paths](docs/DATA_PATHS.md) · [Storage manager](docs/STORAGE_MANAGER.md) · [Runtime health](docs/RUNTIME_HEALTH_CENTER.md) · [Diagnostics](docs/DIAGNOSTICS.md) · [Troubleshooting](docs/TROUBLESHOOTING_DESKTOP.md) · [Known issues](docs/KNOWN_ISSUES.md) |
 | Qualification and releases | [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md) · [Windows certification](docs/WINDOWS_CERTIFICATION.md) · [Linux qualification](docs/LINUX.md#qualification) · [Packaging](docs/PACKAGING_RELEASE.md) · [Release process](docs/RELEASE_PROCESS.md) · [Store](docs/MICROSOFT_STORE.md) · [Signing](docs/CODE_SIGNING.md) · [Versioning](docs/VERSIONING.md) · [Updates](docs/UPDATE_POLICY.md) · [Rollback](docs/UPGRADE_ROLLBACK.md) · [Third-party licenses](docs/THIRD_PARTY_LICENSES.md) |
 | Release history and migration | [All release notes](docs/releases/) · [1.0.0 stable binaries](docs/releases/1.0.0.md) · [1.1.0 source baseline](docs/releases/1.1.0.md) · [1.1.1-dev.1 preview](docs/releases/1.1.1-dev.1.md) · [Rename migration](docs/INFERBRIDGE_MIGRATION.md) · [Identity inventory](docs/INFERBRIDGE_IDENTITY_INVENTORY.md) |
+
+<a name="development-and-testing"></a>
 
 ## Development and verification
 
@@ -405,15 +454,20 @@ python -m app.server --mock --host 127.0.0.1 --port 8123 --model tinyllama-1.1b-
 Run the validator in a second terminal:
 
 ```bash
-python scripts/validate_api_contract.py --base-url http://127.0.0.1:8123 --profile full --expect-mock --include-embeddings --run-benchmark --exercise-lifecycle
+python scripts/validate_api_contract.py --base-url http://127.0.0.1:8123 --profile full --expect-mock --include-embeddings --include-rerank --exercise-slots --run-benchmark --exercise-lifecycle
 ```
 
-On Windows, build and smoke-test the distribution:
+<a name="build-and-validate-a-windows-distribution"></a>
+
+### Build a Windows development package
+
+On Windows, with the .NET 10 SDK and the pinned packaging prerequisites from the [native build guide](windows-native/README.md) and [release process](docs/RELEASE_PROCESS.md):
 
 ```powershell
-.\scripts\build_windows_distribution.ps1
-.\scripts\smoke_test_packaged.ps1 -DistributionPath .\dist\InferBridge
+.\scripts\build_dev_package.ps1
 ```
+
+The development builder runs an installed-mode packaged mock smoke test by default, then publishes the native WinUI client. Its default output is `build\dev-package\dist\InferBridge`; launch `native\InferBridge.Native.exe` from that directory. The output is unsigned and is not a release artifact. For full candidate packaging, follow the release process and use the version-derived channel; the legacy `build_windows_distribution.ps1` wrapper selects the stable channel and is not appropriate for `1.1.1-dev.1`.
 
 For real Windows hardware validation:
 
@@ -433,6 +487,8 @@ Use the [native build guide](windows-native/README.md) for WinUI and contract te
 | [Installed Store evaluation](docs/MICROSOFT_STORE.md) | A particular development MSIX launched and passed overall WACK | Partner Center approval, Windows 11 certification or production signing |
 
 The retained 0.6.1 physical hardware evidence was collected on an Intel Core Ultra 9 185H laptop with Windows 11 build 26200 and OpenVINO 2026.2.1. New versions require new evidence. Check [current GitHub Actions results](https://github.com/Quazmoz/InferBridge/actions?query=branch%3Adev) for the actual commit under test rather than assuming prior green runs qualify the latest tree.
+
+<a name="contributing"></a>
 
 ## Contributing and support
 
