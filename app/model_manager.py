@@ -526,7 +526,9 @@ class ModelManager(_CoreModelManager):
                 cfg, cancelled = await self._await_resilient_future(worker)
                 if cancelled is not None:
                     self._set_status(model_id, "cancelled")
-                    self._set_progress(model_id, "cancelled", f"Conversion cancelled for {cfg.name}.")
+                    self._set_progress(
+                        model_id, "cancelled", f"Conversion cancelled for {cfg.name}."
+                    )
                     raise cancelled
             except Exception as exc:  # noqa: BLE001 - surface persistence failure safely
                 message = (
