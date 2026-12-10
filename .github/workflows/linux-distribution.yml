@@ -27,8 +27,6 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 60
-    env:
-      UV_CACHE_DIR: ${{ runner.temp }}/inferbridge-uv-cache
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,7 +41,7 @@ jobs:
       - name: Cache verified Linux dependency downloads
         uses: actions/cache@v4
         with:
-          path: ${{ env.UV_CACHE_DIR }}
+          path: ${{ runner.temp }}/inferbridge-uv-cache
           key: linux-uv-0.11.21-${{ runner.os }}-${{ runner.arch }}-ubuntu22-${{ hashFiles('requirements/linux.lock', 'scripts/build_linux_distribution.py') }}
       - name: Build tools and host libraries
         run: |
@@ -60,6 +58,7 @@ jobs:
           python -m pytest tests/test_linux_distribution.py tests/test_linux_cli.py tests/test_linux_doctor.py tests/test_linux_packages.py tests/test_desktop_http.py
       - name: Build private runtime and portable archive without models
         env:
+          UV_CACHE_DIR: ${{ runner.temp }}/inferbridge-uv-cache
           HF_HUB_OFFLINE: '1'
           HF_HUB_DISABLE_TELEMETRY: '1'
           DO_NOT_TRACK: '1'
