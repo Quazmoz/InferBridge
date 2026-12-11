@@ -54,9 +54,17 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements/release.txt
+            pyproject.toml
+            .github/workflows/linux-smoke.yml
       - name: Fast-fail pinned Ruff source-quality gates
         run: |
           python -c "import sys; assert '.'.join(map(str, sys.version_info[:2])) == '${{ matrix.python-version }}', sys.version"
@@ -64,7 +72,10 @@ jobs:
           python -m ruff check .
           python -m ruff format --check .
       - name: Check shell syntax
-        run: bash -n setup.sh start_server.sh setup/linux/*.sh
+        run: |
+          for script in setup.sh start_server.sh setup/linux/*.sh; do
+            bash -n "$script" || exit 1
+          done
       - name: Set up Linux source environment without downloading model weights
         run: |
           bash ./setup.sh --minimal --skip-hardware-check --python python
