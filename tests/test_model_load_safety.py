@@ -183,17 +183,26 @@ def test_manager_passes_portable_int4_defaults_to_converter(monkeypatch, tmp_pat
 
 
 def test_load_after_waits_for_npu_profile_marker(monkeypatch, tmp_path) -> None:
-    from types import SimpleNamespace
-
     from app import model_library
+    from app.config import Settings
+    from app.model_registry import save_catalog
 
     cfg = _config(tmp_path)
-    manager = object.__new__(ModelManager)
-    manager.catalog = {cfg.id: cfg}
-    manager.status_overrides = {}
-    manager.progress = {}
-    manager.settings = SimpleNamespace()
-    manager.advisor = SimpleNamespace(measure_converted_size=lambda _cfg: None)
+    catalog_file = tmp_path / "models.json"
+    save_catalog(catalog_file, {cfg.id: cfg})
+    # Exercise the real lifecycle extensions, not an uninitialized manager
+    # that bypasses the resident-engine, operation and progress state.
+    manager = ModelManager(
+        Settings(
+            device="CPU",
+            models_file=catalog_file,
+            models_dir=tmp_path,
+            cache_dir=tmp_path / "cache",
+            benchmark_results_file=tmp_path / "benchmarks.json",
+            force_mock=True,
+        )
+    )
+    monkeypatch.setattr(manager.advisor, "measure_converted_size", lambda _cfg: None)
     scheduled = []
 
     async def fake_convert(
@@ -220,6 +229,8 @@ def test_load_after_waits_for_npu_profile_marker(monkeypatch, tmp_path) -> None:
     asyncio.run(ModelManager._convert_task(manager, cfg.id, "NPU", True))
 
     assert scheduled == [(cfg.id, "NPU")]
+    assert manager.progress[cfg.id]["phase"] == "ready"
+    assert cfg.id not in manager.status_overrides
 
 
 class _SlowCancellationEngine(BaseEngine):
