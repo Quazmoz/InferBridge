@@ -27,7 +27,9 @@ internal sealed record ModelInfo(string Id, string Name, string Status)
     public bool CanDelete => Status == "ready_to_load";
     // Embedding and reranker models serve their own APIs, never the chat picker.
     public bool PreparingForChat => IsChatModel && Status is "queued" or "loading" or "queued_convert" or "converting";
-    public bool AvailableInChat => IsChatModel && (CanLoad || CanUnload || PreparingForChat);
+    public bool AvailableInChat => IsChatModel && (CanLoad || CanUnload || PreparingForChat || CanDownload);
+    public ModelAction? ChatPreparationAction => !IsChatModel ? null
+        : CanLoad ? ModelAction.Load : CanDownload ? ModelAction.Download : null;
     // The engine's convert route downloads, converts, then loads; on a model whose
     // files already exist it simply retries the load after a failure/cancellation.
     public bool CanDownload => Status is "not_downloaded" or "error" or "cancelled";

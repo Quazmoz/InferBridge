@@ -1303,14 +1303,23 @@ internal static class BackendContractTests
                 "cancelled chat did not end promptly");
         }
 
-        foreach (string state in new[] { "loaded", "ready_to_load", "queued", "loading" })
+        foreach (string state in new[] { "loaded", "ready_to_load", "queued", "loading",
+            "queued_convert", "converting", "not_downloaded", "error", "cancelled" })
             Check(new ModelInfo("chat", "Chat", state).AvailableInChat,
-                "downloaded/loading model missing from chat picker");
-        foreach (string state in new[] { "not_downloaded", "converting", "error", "unknown" })
-            Check(!new ModelInfo("chat", "Chat", state).AvailableInChat,
-                "unavailable model offered in chat picker");
+                "selectable generation model missing from chat picker");
+        Check(!new ModelInfo("chat", "Chat", "unknown").AvailableInChat,
+            "unknown model state offered in chat picker");
+        foreach (string state in new[] { "not_downloaded", "error", "cancelled" })
+            Check(new ModelInfo("chat", "Chat", state).ChatPreparationAction == ModelAction.Download,
+                "download or retry state did not offer explicit preparation");
+        Check(new ModelInfo("chat", "Chat", "ready_to_load").ChatPreparationAction == ModelAction.Load,
+            "downloaded model did not offer explicit load");
+        foreach (string state in new[] { "loaded", "queued", "loading", "queued_convert", "converting", "unknown" })
+            Check(new ModelInfo("chat", "Chat", state).ChatPreparationAction is null,
+                "ready, preparing or unknown model offered duplicate preparation");
         Check(!new ModelInfo("embed", "Embed", "loaded") { Role = "embedding" }.AvailableInChat
-            && !new ModelInfo("rank", "Rank", "ready_to_load") { Role = "rerank" }.AvailableInChat,
+            && !new ModelInfo("rank", "Rank", "ready_to_load") { Role = "rerank" }.AvailableInChat
+            && new ModelInfo("embed", "Embed", "not_downloaded") { Role = "embedding" }.ChatPreparationAction is null,
             "embedding/reranker models offered in the chat picker");
 
         string lockFile = Path.Combine(directory, "desktop-instance.lock");

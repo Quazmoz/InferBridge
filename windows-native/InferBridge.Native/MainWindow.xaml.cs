@@ -1457,7 +1457,7 @@ public sealed partial class MainWindow : Window
                 {
                     Content = model.Name + "  ·  " + model.StatusLabel,
                     Tag = model.Id,
-                    IsEnabled = model.CanLoad || model.CanUnload || model.PreparingForChat,
+                    IsEnabled = model.AvailableInChat,
                 };
                 ChatModelPicker.Items.Add(option);
                 if (model.Id == selected)
@@ -1672,17 +1672,17 @@ public sealed partial class MainWindow : Window
             else if (_chatLoadError is not null)
                 ShowChatInfo("Could not load model", _chatLoadError, InfoBarSeverity.Error);
             else if (ChatModelPicker.Items.Count == 0)
-                ShowChatInfo("No downloaded models",
-                    "Open Model library, select a model, then choose Download and load (or Load if it is already downloaded).",
+                ShowChatInfo("No chat models",
+                    "Open Model library to find or register a generation model.",
                     InfoBarSeverity.Informational);
             else if (SelectedChatModel?.Status == "loaded")
                 ShowChatInfo("Ready", "Send a message, or select another downloaded model to load it. Ctrl+Enter sends.",
                     InfoBarSeverity.Success);
             else if (SelectedChatModel?.PreparingForChat == true)
-                ShowChatInfo("Loading model", "The selected model is loading. Chat becomes available when it is ready.",
+                ShowChatInfo("Preparing model", "You can queue a text prompt while the selected model prepares.",
                     InfoBarSeverity.Informational);
             else
-                ShowChatInfo("Choose a model", "Select a downloaded model above to load it and start chatting.",
+                ShowChatInfo("Choose a model", "Select a model above. Download or load it from the composer to start chatting.",
                     InfoBarSeverity.Informational);
             UpdateChatEmptyState();
         }
@@ -1803,6 +1803,8 @@ public sealed partial class MainWindow : Window
             // Same choice as the browser's "Load another model?" dialog.
             if (!await ResolveLoadedPeersAsync(model, action))
             {
+                if (_queuedChatPrompt?.ModelId == model.Id)
+                    ClearQueuedChatPrompt("Model preparation cancelled; the draft is kept.");
                 _isManaging = false;
                 if (!_closing.IsCancellationRequested) UpdateChatButtons();
                 return;
@@ -1814,15 +1816,18 @@ public sealed partial class MainWindow : Window
             _isManaging = false;
             ShowModelsInfo(SafeError(error), InfoBarSeverity.Error);
             if (model.Id == SelectedModelId) _chatLoadError = SafeError(error);
+            if (_queuedChatPrompt?.ModelId == model.Id)
+                ClearQueuedChatPrompt("Model preparation failed; the draft is kept.");
             UpdateChatButtons();
             await RefreshAsync();
             return;
         }
         if (model.Id == SelectedModelId
-            && action is ModelAction.Load or ModelAction.SwitchDevice)
+            && action is ModelAction.Load or ModelAction.SwitchDevice or ModelAction.Download)
         {
             _chatLoadError = null;
-            ShowChatInfo(action == ModelAction.SwitchDevice ? "Switching device" : "Loading model",
+            ShowChatInfo(action == ModelAction.Download ? "Downloading model"
+                : action == ModelAction.SwitchDevice ? "Switching device" : "Loading model",
                 "Requesting " + (fromChat ? SelectedChatDevice ?? "engine default"
                     : SelectedInferenceDevice ?? "engine default") + " from the local engine…"
                     + LoadContextNote(model.Id, action, contextTokens),
@@ -2078,8 +2083,8 @@ public sealed partial class MainWindow : Window
         (ChatEmptyTitle.Text, ChatEmptyMessage.Text) = !_engineConnected
             ? ("Waiting for the local engine", "InferBridge starts its engine automatically; the first start can take a minute. If this does not change, open Engine & devices.")
             : needsModel
-                ? ("Download your first model", "Open Model library, pick a model marked Recommended for this PC, and choose Download and load.")
-                : ("Start a conversation", "Select a local model above, then write a message below. Replies appear here.");
+                ? ("Find a chat model", "Open Model library to find or register a generation model.")
+                : ("Start a conversation", "Choose a model and write a message. Use Download and send or Load and send if it is not ready.");
         ChatEmptyActionButton.Visibility = needsModel ? Visibility.Visible : Visibility.Collapsed;
         ChatSuggestions.Visibility = _engineConnected && !needsModel ? Visibility.Visible : Visibility.Collapsed;
     }

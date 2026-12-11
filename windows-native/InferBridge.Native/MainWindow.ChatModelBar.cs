@@ -178,6 +178,7 @@ public sealed partial class MainWindow
             ClearQueuedChatPrompt("Draft edited; the queued prompt was not sent.");
             UpdateChatButtons();
         }
+        UpdateQueuedChatPromptUi();
         ScheduleContextBudget();
     }
 

@@ -416,3 +416,17 @@ def test_queued_native_prompt_dispatches_only_from_fresh_inventory() -> None:
     assert "expectedSessionNonce" in window
     assert "expectedSessionNonce" in _source("BackendClient.cs")
     assert "ClearQueuedChatPrompt();" in _source("MainWindow.GenerationSettings.cs")
+
+
+def test_native_composer_explicitly_prepares_models() -> None:
+    window = _source("MainWindow.xaml.cs")
+    selection = _body(window, "private async void ChatModelPicker_SelectionChanged(")
+    assert "ModelAction.Download" not in selection
+    queue = _source("MainWindow.ChatQueue.cs")
+    click = _body(queue, "private async void QueueChatPromptButton_Click")
+    assert "Download and send" in queue and "Download and load" in queue
+    assert "await ManageModelAsync(start, model, fromChat: true);" in click
+    assert click.index("_queuedChatPrompt = new") < click.index("await ManageModelAsync")
+    manage = _body(window, "private async Task ManageModelAsync")
+    assert "ResolveLoadedPeersAsync(model, action)" in manage
+    assert "ClearQueuedChatPrompt(" in manage

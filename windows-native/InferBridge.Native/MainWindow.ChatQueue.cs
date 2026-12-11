@@ -11,23 +11,38 @@ public sealed partial class MainWindow
     private string? _preparingChatModelId;
     private string? _queueNotice;
 
-    private bool CanQueueChatPrompt => !_chatBusy && !_quitting && !_allowClose
+    private bool ChatPreparationReady => !_chatBusy && !_quitting && !_allowClose
         && !_closing.IsCancellationRequested && _engineConnected && _rejectedApiKey is null
         && !string.IsNullOrEmpty(_verifiedChatSessionNonce) && !ChatModelRebuilding
         && SelectedChatModel is { IsChatModel: true } model
-        && (model.PreparingForChat || model.Id == _preparingChatModelId)
         && (_turns.Count == 0 || model.Id == _conversationModelId);
+
+    private bool CanQueueChatPrompt => ChatPreparationReady
+        && SelectedChatModel is { } model
+        && (model.PreparingForChat || model.Id == _preparingChatModelId);
+
+    private ModelAction? ChatPreparationAction => ChatPreparationReady && !_isManaging
+        && !_isRefreshing && !_ejecting && !_closePromptOpen && _pendingModels is null
+        ? SelectedChatModel?.ChatPreparationAction : null;
 
     private void UpdateQueuedChatPromptUi()
     {
         if (QueueChatPromptButton is null || QueuedChatPromptText is null) return;
         bool pending = _queuedChatPrompt is not null;
-        QueueChatPromptButton.Visibility = pending || CanQueueChatPrompt
+        ModelAction? action = ChatPreparationAction;
+        bool hasText = !string.IsNullOrWhiteSpace(PromptBox?.Text);
+        QueueChatPromptButton.Visibility = pending || CanQueueChatPrompt || action is not null
             ? Visibility.Visible : Visibility.Collapsed;
         QueueChatPromptButton.IsEnabled = !_quitting && !_closing.IsCancellationRequested;
-        QueueChatPromptButton.Content = pending ? "Cancel queued prompt" : "Queue prompt";
-        AutomationProperties.SetName(QueueChatPromptButton, pending
-            ? "Cancel queued prompt" : "Queue prompt until model is loaded");
+        string label = pending ? "Cancel queued prompt"
+            : CanQueueChatPrompt ? "Queue prompt"
+            : action == ModelAction.Download ? (hasText ? "Download and send" : "Download and load")
+            : hasText ? "Load and send" : "Load model";
+        QueueChatPromptButton.Content = label;
+        AutomationProperties.SetName(QueueChatPromptButton, label);
+        ToolTipService.SetToolTip(QueueChatPromptButton, pending ? "Keep the draft without sending it."
+            : CanQueueChatPrompt ? "Send this text automatically once the selected model is ready."
+            : "Prepare the selected model. A nonempty text prompt will send once the model is ready.");
         QueuedChatPromptText.Text = pending
             ? "Prompt queued. It will send once this model is ready. Editing the draft cancels it."
             : _queueNotice ?? "";
@@ -43,7 +58,7 @@ public sealed partial class MainWindow
         UpdateQueuedChatPromptUi();
     }
 
-    private void QueueChatPromptButton_Click(object sender, RoutedEventArgs args)
+    private async void QueueChatPromptButton_Click(object sender, RoutedEventArgs args)
     {
         if (_queuedChatPrompt is not null)
         {
@@ -51,25 +66,35 @@ public sealed partial class MainWindow
             UpdateChatButtons();
             return;
         }
-        if (!CanQueueChatPrompt || SelectedModelId is not string modelId
-            || _verifiedChatSessionNonce is not string session) return;
+        if (SelectedChatModel is not { } model || _verifiedChatSessionNonce is not string session)
+            return;
+        bool preparing = CanQueueChatPrompt;
+        ModelAction? action = preparing ? null : ChatPreparationAction;
+        if (!preparing && action is null) return;
         string prompt = PromptBox.Text.Trim();
-        if (prompt.Length == 0 || _pendingImages.Count > 0)
+        if (_pendingImages.Count > 0 || (preparing && prompt.Length == 0))
         {
             _queueNotice = "Queue a text-only prompt; send attachments once the model is ready.";
             UpdateQueuedChatPromptUi();
             return;
         }
-        if (!CanUseGenerationOptions(modelId, _generationOptions, out string reason))
+        if (prompt.Length > 0 && !CanUseGenerationOptions(model.Id, _generationOptions, out string reason))
         {
             _queueNotice = reason;
             UpdateQueuedChatPromptUi();
             return;
         }
         _queueNotice = null;
-        _queuedChatPrompt = new QueuedChatPrompt(_currentConversationId, modelId, session,
-            prompt, _generationOptions, _systemPrompt, DateTimeOffset.UtcNow.AddHours(24));
-        UpdateChatButtons();
+        if (prompt.Length > 0)
+            _queuedChatPrompt = new QueuedChatPrompt(_currentConversationId, model.Id, session,
+                prompt, _generationOptions, _systemPrompt, DateTimeOffset.UtcNow.AddHours(24));
+        if (action is ModelAction start)
+        {
+            // Explicit user action only. The normal model path owns confirmation,
+            // gated access, conversion, device selection and error handling.
+            await ManageModelAsync(start, model, fromChat: true);
+        }
+        else UpdateChatButtons();
     }
 
     // Called only after a completed inventory refresh. Polls cannot replay a consumed

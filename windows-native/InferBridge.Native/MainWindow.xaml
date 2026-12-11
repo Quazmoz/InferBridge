@@ -1555,7 +1555,7 @@
                                            AutomationProperties.Name="Engine rebuild status" />
                                 <Button x:Name="QueueChatPromptButton" Content="Queue prompt" Visibility="Collapsed"
                                         Click="QueueChatPromptButton_Click"
-                                        ToolTipService.ToolTip="Send this text automatically once the selected model is ready."
+                                        ToolTipService.ToolTip="Prepare the selected model or queue a prompt until it is ready."
                                         AutomationProperties.Name="Queue prompt until model is loaded" />
                                 <TextBlock x:Name="QueuedChatPromptText" Visibility="Collapsed"
                                            VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560"
