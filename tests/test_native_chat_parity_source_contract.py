@@ -398,3 +398,21 @@ def test_native_transcript_metadata_and_jump_to_latest() -> None:
     backend = _source("BackendClient.cs")
     request = _body(backend, "internal static object[] BuildChatMessages")
     assert "TimestampUtc" not in request and ".Stats" not in request
+
+
+def test_queued_native_prompt_dispatches_only_from_fresh_inventory() -> None:
+    button = _named(_xaml(), "QueueChatPromptButton")
+    assert button.get("Click") == "QueueChatPromptButton_Click"
+    queue = _source("MainWindow.ChatQueue.cs")
+    dispatch = _body(queue, "private async Task TryDispatchQueuedChatPromptAsync")
+    assert "queued.Matches(" in dispatch and "queued.Evaluate(snapshot)" in dispatch
+    assert dispatch.index("ClearQueuedChatPrompt();") < dispatch.index("await GenerateReplyAsync")
+    window = _source("MainWindow.xaml.cs")
+    refresh = _body(window, "private async Task RefreshAsync")
+    assert refresh.index("_isRefreshing = false;") < refresh.index(
+        "await TryDispatchQueuedChatPromptAsync(queueSnapshot)"
+    )
+    assert "ReferenceEquals(_queuedChatPrompt, queuedAtInspection)" in refresh
+    assert "expectedSessionNonce" in window
+    assert "expectedSessionNonce" in _source("BackendClient.cs")
+    assert "ClearQueuedChatPrompt();" in _source("MainWindow.GenerationSettings.cs")

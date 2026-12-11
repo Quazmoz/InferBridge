@@ -93,6 +93,11 @@ public sealed partial class MainWindow
                     var next = new ChatRequestContext(null, _pendingImages.Append(image).ToArray());
                     next.Validate();
                     _pendingImages.Add(image);
+                    if (_queuedChatPrompt is not null)
+                    {
+                        ClearQueuedChatPrompt("Image attached; the queued prompt was not sent.");
+                        UpdateChatButtons();
+                    }
                 }
                 catch (Exception error) when (error is ArgumentException or IOException
                     or UnauthorizedAccessException)

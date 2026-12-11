@@ -38,6 +38,30 @@ internal static class ChatTranscript
     }
 }
 
+internal enum QueuedPromptDecision { Wait, Send, Cancel }
+
+/// <summary>
+/// One explicit, text-only pending prompt for the open native conversation.
+/// No persistence or credential capture; only a fresh engine snapshot can authorize sending.
+/// </summary>
+internal sealed record QueuedChatPrompt(string ConversationId, string ModelId, string SessionNonce,
+    string Prompt, GenerationOptions Generation, string? SystemPrompt, DateTimeOffset ExpiresUtc)
+{
+    public bool Matches(string conversationId, string? modelId, string prompt,
+        GenerationOptions generation, string? systemPrompt, bool hasImages, DateTimeOffset now) =>
+        ConversationId == conversationId && ModelId == modelId && Prompt == prompt
+        && Generation == generation && SystemPrompt == systemPrompt && !hasImages && now < ExpiresUtc;
+
+    public QueuedPromptDecision Evaluate(BackendSnapshot snapshot)
+    {
+        if (!snapshot.Connected || snapshot.RequiresAuthentication || snapshot.SessionNonce != SessionNonce)
+            return QueuedPromptDecision.Cancel;
+        ModelInfo? model = snapshot.Models.FirstOrDefault(row => row.Id == ModelId && row.IsChatModel);
+        return model?.Status == "loaded" ? QueuedPromptDecision.Send
+            : model?.PreparingForChat == true ? QueuedPromptDecision.Wait : QueuedPromptDecision.Cancel;
+    }
+}
+
 /// <summary>Model lifecycle rules shared by Chat (Eject, picker loads) and Model library.</summary>
 internal static class ModelLifecycle
 {

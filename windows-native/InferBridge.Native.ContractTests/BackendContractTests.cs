@@ -1178,6 +1178,13 @@ internal static class BackendContractTests
                 GenerationOptions.FromNumbers(384, 0.2, 0.85));
             Check(configured == response && sawCustomOptions,
                 "custom inference settings did not reach authenticated SSE endpoint");
+            int beforeSessionMismatch = streaming.RequestPaths.Count(path => path == "/v1/chat/completions");
+            await ThrowsAsync<IOException>(
+                () => client.StreamChatAsync("model-a", [new ChatTurn("user", "queued")],
+                    Key, _ => { }, CancellationToken.None, expectedSessionNonce: "old-session"),
+                "queued chat was sent after the engine session changed");
+            Check(streaming.RequestPaths.Count(path => path == "/v1/chat/completions") == beforeSessionMismatch,
+                "session mismatch reached the generation endpoint");
             foreach (var invalid in new[]
             {
                 new GenerationOptions(0, 0.7, 1),

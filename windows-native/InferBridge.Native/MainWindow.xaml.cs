@@ -63,6 +63,15 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ApiKeyBox.PasswordChanged += (_, _) =>
+        {
+            _verifiedChatSessionNonce = null;
+            if (_queuedChatPrompt is not null)
+            {
+                ClearQueuedChatPrompt("API key changed; the queued prompt was not sent.");
+                UpdateChatButtons();
+            }
+        };
         // Status pills need the open, expanded pane; sync once in case no display-mode change fires.
         MainNavigation.Loaded += (_, _) => UpdateShellStatusVisibility(
             MainNavigation.DisplayMode == NavigationViewDisplayMode.Expanded && MainNavigation.IsPaneOpen);
@@ -956,6 +965,7 @@ public sealed partial class MainWindow : Window
                 throw new IOException("Saved chat is no longer available.");
             if (saved.Id == _currentConversationId)
             {
+                ClearQueuedChatPrompt();
                 _turns.Clear();
                 ChatHistory.Items.Clear();
         UpdateChatEmptyState();
@@ -1050,6 +1060,7 @@ public sealed partial class MainWindow : Window
     {
         // Inventory polling is not an intentional conversation/model change.
         if (_updatingModelPicker) return;
+        ClearQueuedChatPrompt();
         _chatLoadError = null;
         // Any pick is explicit, including the model that was just ejected.
         _ejectedModelId = null;
@@ -1369,14 +1380,15 @@ public sealed partial class MainWindow : Window
     {
         // While the selected model's engine rebuilds for a new context, sends wait for it.
         bool rebuilding = ChatModelRebuilding;
+        UpdateQueuedChatPromptUi();
         SendButton.IsEnabled = !_chatBusy && !_isManaging && !RefreshLocksControls && !_quitting
             && !rebuilding && SelectedChatModel?.Status == "loaded"
-            && (_turns.Count == 0 || SelectedModelId == _conversationModelId);
+            && (_turns.Count == 0 || SelectedModelId == _conversationModelId) && _queuedChatPrompt is null;
         CancelButton.IsEnabled = _chatBusy;
         CopyLastReplyButton.IsEnabled = !_chatBusy && !_quitting
             && _turns.LastOrDefault() is { Role: "assistant" };
         RegenerateButton.IsEnabled = !_chatBusy && !_isManaging && !RefreshLocksControls && !_quitting
-            && !rebuilding && ChatTranscript.CanRegenerate(_turns)
+            && !rebuilding && _queuedChatPrompt is null && ChatTranscript.CanRegenerate(_turns)
             && SelectedChatModel?.Status == "loaded" && SelectedModelId == _conversationModelId;
         UpdateChatEjectButton();
         SavedChatsPicker.IsEnabled = !_chatBusy && !_quitting && _historyAvailable;
@@ -1445,7 +1457,7 @@ public sealed partial class MainWindow : Window
                 {
                     Content = model.Name + "  ·  " + model.StatusLabel,
                     Tag = model.Id,
-                    IsEnabled = model.CanLoad || model.CanUnload,
+                    IsEnabled = model.CanLoad || model.CanUnload || model.PreparingForChat,
                 };
                 ChatModelPicker.Items.Add(option);
                 if (model.Id == selected)
@@ -1540,6 +1552,8 @@ public sealed partial class MainWindow : Window
             return;
         _isRefreshing = true;
         _backgroundRefresh = background;
+        BackendSnapshot? queueSnapshot = null;
+        QueuedChatPrompt? queuedAtInspection = _queuedChatPrompt;
         // A timer poll must not flip IsEnabled: disabling a ComboBox or
         // DropDownButton closes its open dropdown/flyout every tick.
         if (!background)
@@ -1552,6 +1566,13 @@ public sealed partial class MainWindow : Window
         {
             string apiKey = ApiKeyBox.Password;
             var status = await _backend.InspectAsync(_closing.Token, apiKey);
+            // A key edit during inspection invalidates authorization for a queued send.
+            if (apiKey == ApiKeyBox.Password)
+            {
+                _verifiedChatSessionNonce = status.Connected && !status.RequiresAuthentication
+                    ? status.SessionNonce : null;
+                queueSnapshot = status;
+            }
             if (_hubMetadata is not null && (!status.Connected
                 || status.SessionNonce != _hubMetadata.SessionNonce))
             {
@@ -1657,7 +1678,7 @@ public sealed partial class MainWindow : Window
             else if (SelectedChatModel?.Status == "loaded")
                 ShowChatInfo("Ready", "Send a message, or select another downloaded model to load it. Ctrl+Enter sends.",
                     InfoBarSeverity.Success);
-            else if (SelectedChatModel?.Status is "loading" or "queued")
+            else if (SelectedChatModel?.PreparingForChat == true)
                 ShowChatInfo("Loading model", "The selected model is loading. Chat becomes available when it is ready.",
                     InfoBarSeverity.Informational);
             else
@@ -1674,6 +1695,9 @@ public sealed partial class MainWindow : Window
         {
             ConnectionInfo.Severity = InfoBarSeverity.Error;
             _engineConnected = false;
+            _verifiedChatSessionNonce = null;
+            queueSnapshot = null;
+            ClearQueuedChatPrompt("Engine unavailable; the queued prompt was not sent.");
             ResetModelPreparations();
             ConnectionInfo.Message = "Could not read the local engine status. Select Refresh status to try again.";
             ModelsSummary.Text = "Could not read models from the engine. Select Refresh to try again.";
@@ -1694,6 +1718,8 @@ public sealed partial class MainWindow : Window
                 UpdateChatButtons();
             }
         }
+        if (queueSnapshot is not null && ReferenceEquals(_queuedChatPrompt, queuedAtInspection))
+            await TryDispatchQueuedChatPromptAsync(queueSnapshot);
     }
 
     private async Task LoadRecommendationAsync()
@@ -1802,6 +1828,11 @@ public sealed partial class MainWindow : Window
                     + LoadContextNote(model.Id, action, contextTokens),
                 InfoBarSeverity.Informational);
         }
+        if (model.IsChatModel && action is ModelAction.Load or ModelAction.Download)
+        {
+            _preparingChatModelId = model.Id;
+            UpdateQueuedChatPromptUi();
+        }
         string? device = ModelLifecycle.SlotDevice(model,
             fromChat ? SelectedChatDevice : SelectedInferenceDevice);
         CombinedTarget? combinedTarget = fromChat ? SelectedChatTarget : SelectedLibraryTarget;
@@ -1829,9 +1860,12 @@ public sealed partial class MainWindow : Window
         {
             ShowModelsInfo(SafeError(error), InfoBarSeverity.Error);
             if (model.Id == SelectedModelId) _chatLoadError = SafeError(error);
+            if (_queuedChatPrompt?.ModelId == model.Id)
+                ClearQueuedChatPrompt("Model preparation failed; the queued prompt was not sent.");
         }
         finally
         {
+            _preparingChatModelId = null;
             _isManaging = false;
             if (!_closing.IsCancellationRequested)
             {
@@ -1851,6 +1885,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private async Task GenerateReplyAsync(bool regenerate)
     {
+        if (_queuedChatPrompt is not null) return; // Only the fresh-snapshot dispatcher may consume it.
         string? modelId = SelectedModelId;
         string prompt = regenerate ? _turns.ElementAtOrDefault(_turns.Count - 2)?.Content ?? ""
             : PromptBox.Text.Trim();
@@ -1881,6 +1916,7 @@ public sealed partial class MainWindow : Window
             return;
         }
         GenerationOptions generation = _generationOptions;
+        string? expectedSessionNonce = _verifiedChatSessionNonce;
         // Regenerate re-sends text only: attachments are not kept after a reply.
         ChatRequestContext context = regenerate
             ? new ChatRequestContext(_systemPrompt, Array.Empty<ChatImage>()) : CurrentChatContext();
@@ -1928,7 +1964,7 @@ public sealed partial class MainWindow : Window
                             if (follow) ChatHistory.ScrollIntoView(assistantItem);
                         }
                     });
-                }, send.Token, generation, context, value => usage = value);
+                }, send.Token, generation, context, value => usage = value, expectedSessionNonce);
             timer.Stop();
             // A late HTTP success must not commit a reply after cancellation.
             if (_closing.IsCancellationRequested || _sendCancellation?.IsCancellationRequested != false)

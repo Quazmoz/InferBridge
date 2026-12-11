@@ -95,6 +95,7 @@ public sealed partial class MainWindow
 
     private void ResetGenerationSettings()
     {
+        ClearQueuedChatPrompt();
         // Saved defaults (Save as my defaults) or the engine defaults, like the
         // browser's persisted chat settings.
         _generationOptions = _preferences.DefaultGeneration;
@@ -209,6 +210,11 @@ public sealed partial class MainWindow
             string? systemPrompt = string.IsNullOrWhiteSpace(SystemPromptBox.Text)
                 ? null : SystemPromptBox.Text;
             new ChatRequestContext(systemPrompt, Array.Empty<ChatImage>()).Validate();
+            if (_queuedChatPrompt is not null && (_generationOptions != requested || _systemPrompt != systemPrompt))
+            {
+                ClearQueuedChatPrompt("Generation settings changed; the queued prompt was not sent.");
+                UpdateChatButtons();
+            }
             _generationOptions = requested;
             _systemPrompt = systemPrompt;
             GenerationSettingsInfo.Title = "Applied to current chat";

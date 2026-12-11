@@ -26,7 +26,8 @@ internal sealed record ModelInfo(string Id, string Name, string Status)
     public bool CanUnload => Status == "loaded";
     public bool CanDelete => Status == "ready_to_load";
     // Embedding and reranker models serve their own APIs, never the chat picker.
-    public bool AvailableInChat => IsChatModel && (CanLoad || CanUnload || Status is "queued" or "loading");
+    public bool PreparingForChat => IsChatModel && Status is "queued" or "loading" or "queued_convert" or "converting";
+    public bool AvailableInChat => IsChatModel && (CanLoad || CanUnload || PreparingForChat);
     // The engine's convert route downloads, converts, then loads; on a model whose
     // files already exist it simply retries the load after a failure/cancellation.
     public bool CanDownload => Status is "not_downloaded" or "error" or "cancelled";
@@ -629,7 +630,7 @@ internal sealed partial class BackendClient : IDisposable
         string modelId, IReadOnlyList<ChatTurn> turns, string? apiKey,
         Action<string> onPartial, CancellationToken cancellationToken,
         GenerationOptions? options = null, ChatRequestContext? context = null,
-        Action<ChatUsage>? onUsage = null)
+        Action<ChatUsage>? onUsage = null, string? expectedSessionNonce = null)
     {
         ValidateChatTurns(modelId, turns);
         var generation = options ?? GenerationOptions.Default;
@@ -637,7 +638,7 @@ internal sealed partial class BackendClient : IDisposable
         context ??= ChatRequestContext.Empty;
         context.Validate();
         ArgumentNullException.ThrowIfNull(onPartial);
-        string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken);
+        string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken, expectedSessionNonce);
         // Fail closed: images are sent only when the engine reports the selected
         // model as vision-capable immediately before this request.
         if (context.Images.Count > 0)
@@ -1814,13 +1815,15 @@ internal sealed partial class BackendClient : IDisposable
     }
 
     private async Task<string> RequireVerifiedOriginAsync(
-        string? apiKey, CancellationToken cancellationToken)
+        string? apiKey, CancellationToken cancellationToken, string? expectedSessionNonce = null)
     {
         var status = await InspectAsync(cancellationToken, apiKey);
         if (!status.Connected)
             throw new IOException(status.Message);
         if (status.RequiresAuthentication)
             throw new UnauthorizedAccessException("The engine requires a valid API key.");
+        if (expectedSessionNonce is not null && status.SessionNonce != expectedSessionNonce)
+            throw new IOException("The local engine session changed. Send the prompt again after reconnecting.");
         return status.Origin;
     }
 

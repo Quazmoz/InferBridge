@@ -1553,6 +1553,14 @@
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            AutomationProperties.LiveSetting="Polite"
                                            AutomationProperties.Name="Engine rebuild status" />
+                                <Button x:Name="QueueChatPromptButton" Content="Queue prompt" Visibility="Collapsed"
+                                        Click="QueueChatPromptButton_Click"
+                                        ToolTipService.ToolTip="Send this text automatically once the selected model is ready."
+                                        AutomationProperties.Name="Queue prompt until model is loaded" />
+                                <TextBlock x:Name="QueuedChatPromptText" Visibility="Collapsed"
+                                           VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560"
+                                           AutomationProperties.LiveSetting="Polite"
+                                           Style="{StaticResource CaptionTextBlockStyle}" />
                                 <TextBlock Text="Ctrl+Enter send · Esc stop · Ctrl+L new chat" VerticalAlignment="Center"
                                            Style="{StaticResource CaptionTextBlockStyle}"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

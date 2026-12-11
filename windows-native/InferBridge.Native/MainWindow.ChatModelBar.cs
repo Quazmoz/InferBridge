@@ -41,6 +41,7 @@ public sealed partial class MainWindow
         ModelInfo? model = SelectedChatModel;
         if (model is not { CanUnload: true } || _ejecting || _isManaging
             || _quitting || _closing.IsCancellationRequested) return;
+        ClearQueuedChatPrompt("Model ejected; the queued prompt was not sent.");
         _ejecting = true;
         UpdateChatButtons();
         try
@@ -170,7 +171,15 @@ public sealed partial class MainWindow
 
     // ── Context budget (POST /v1/chat/context-budget) ─────────────────────
 
-    private void PromptBox_TextChanged(object sender, TextChangedEventArgs args) => ScheduleContextBudget();
+    private void PromptBox_TextChanged(object sender, TextChangedEventArgs args)
+    {
+        if (_queuedChatPrompt is { } queued && queued.Prompt != PromptBox.Text.Trim())
+        {
+            ClearQueuedChatPrompt("Draft edited; the queued prompt was not sent.");
+            UpdateChatButtons();
+        }
+        ScheduleContextBudget();
+    }
 
     private void ScheduleContextBudget()
     {

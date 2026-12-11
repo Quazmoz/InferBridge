@@ -40,6 +40,30 @@ internal static class ChatParityContractTests
     public static async Task RunAsync(string root)
     {
         // --- Shared transcript rules (Send, Regenerate and context check) ---
+        var expires = DateTimeOffset.UtcNow.AddHours(1);
+        var queued = new QueuedChatPrompt("chat-a", "model-a", "session-a", "hello",
+            GenerationOptions.Default, null, expires);
+        BackendSnapshot Snapshot(string status, string session = "session-a", bool auth = false) =>
+            new(true, "Ready", "http://127.0.0.1:8123",
+                [new ModelInfo("model-a", "Model A", status)], auth, session);
+        foreach (string stage in new[] { "queued", "loading", "queued_convert", "converting" })
+            Check(queued.Evaluate(Snapshot(stage)) == QueuedPromptDecision.Wait,
+                "queued prompt did not wait for active preparation");
+        Check(queued.Evaluate(Snapshot("loaded")) == QueuedPromptDecision.Send
+            && queued.Evaluate(Snapshot("loaded", "session-b")) == QueuedPromptDecision.Cancel
+            && queued.Evaluate(Snapshot("loaded", auth: true)) == QueuedPromptDecision.Cancel
+            && queued.Evaluate(Snapshot("error")) == QueuedPromptDecision.Cancel
+            && queued.Evaluate(Snapshot("ready_to_load")) == QueuedPromptDecision.Cancel,
+            "queued prompt accepted an invalid engine or preparation state");
+        Check(queued.Matches("chat-a", "model-a", "hello", GenerationOptions.Default, null, false,
+                expires.AddSeconds(-1))
+            && !queued.Matches("chat-b", "model-a", "hello", GenerationOptions.Default, null, false, expires.AddSeconds(-1))
+            && !queued.Matches("chat-a", "model-b", "hello", GenerationOptions.Default, null, false, expires.AddSeconds(-1))
+            && !queued.Matches("chat-a", "model-a", "edited", GenerationOptions.Default, null, false, expires.AddSeconds(-1))
+            && !queued.Matches("chat-a", "model-a", "hello", GenerationOptions.Default, "changed", false, expires.AddSeconds(-1))
+            && !queued.Matches("chat-a", "model-a", "hello", GenerationOptions.Default, null, true, expires.AddSeconds(-1))
+            && !queued.Matches("chat-a", "model-a", "hello", GenerationOptions.Default, null, false, expires),
+            "queued prompt survived a changed conversation, inputs or expiry");
         var history = new List<ChatTurn>();
         for (int i = 0; i < 24; i++)
             history.Add(new ChatTurn(i % 2 == 0 ? "user" : "assistant", "turn " + i));
