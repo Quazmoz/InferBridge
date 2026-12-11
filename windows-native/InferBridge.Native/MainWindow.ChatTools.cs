@@ -188,7 +188,7 @@ public sealed partial class MainWindow
             SystemPromptBox.Text = imported.SystemPrompt ?? "";
             ChatHistory.Items.Clear();
             foreach (var turn in imported.Turns)
-                AppendChat(turn.Role == "user" ? "You" : "InferBridge", turn.Content);
+                AppendChat(turn.Role == "user" ? "You" : "InferBridge", turn.Content, turn: turn);
             UpdateChatEmptyState();
             var option = ChatModelPicker.Items.Cast<ComboBoxItem>()
                 .FirstOrDefault(item => (string?)item.Tag == modelId);

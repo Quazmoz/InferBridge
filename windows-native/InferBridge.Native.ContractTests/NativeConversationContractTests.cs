@@ -162,6 +162,40 @@ internal static class NativeConversationContractTests
                 System.Text.Encoding.UTF8.GetBytes(bad)), "unsupported import was accepted: " + bad);
         Expect<InvalidDataException>(() => NativeConversationStore.ImportJson(
             new byte[NativeConversationStore.MaximumImportBytes + 1]), "oversized import was accepted");
+        var measured = new[]
+        {
+            turns[0] with { TimestampUtc = now },
+            turns[1] with
+            {
+                TimestampUtc = now.AddSeconds(2),
+                Stats = ChatMessageStats.FromReply("model-a", new ChatUsage(10, 20), 2000),
+            },
+        };
+        Check(measured[1].Stats == new ChatMessageStats("model-a", 20, 10),
+            "per-reply speed must include first-token latency");
+        Check(ChatMessageStats.FromReply("model-a", null, 0).Tokens is null
+            && ChatMessageStats.FromReply("model-a", new ChatUsage(1, 2), 0).Tps is null,
+            "missing usage or elapsed time must not fabricate metrics");
+        var measuredStore = new NativeConversationStore(Path.Combine(root, "measured-chat", "history.json"));
+        measuredStore.Save(NativeConversationStore.Create(Guid.NewGuid().ToString("N"), "model-a", measured));
+        Check(measuredStore.ReadAll().Single().Turns.SequenceEqual(measured),
+            "native history did not preserve per-message timestamps and metrics");
+        string measuredJson = NativeConversationStore.ExportJson("T", measured, "model-a", null, now);
+        Check(NativeConversationStore.ImportJson(System.Text.Encoding.UTF8.GetBytes(measuredJson))
+            .Turns.SequenceEqual(measured), "conversation exchange lost measured metadata");
+        using (var doc = JsonDocument.Parse(measuredJson))
+        {
+            var messages = doc.RootElement.GetProperty("conversation").GetProperty("messages");
+            Check(messages[1].GetProperty("meta").GetProperty("tps").GetDouble() == 10
+                && !messages[0].TryGetProperty("meta", out _),
+                "browser-compatible reply metrics must not appear on user messages");
+        }
+        byte[] invalidMeta = System.Text.Encoding.UTF8.GetBytes(measuredJson
+            .Replace("\"tps\": 10", "\"tps\": -10")
+            .Replace("\"tokens\": 20", "\"tokens\": -20"));
+        var cleaned = NativeConversationStore.ImportJson(invalidMeta).Turns[1].Stats;
+        Check(cleaned is { Model: "model-a", Tokens: null, Tps: null },
+            "invalid imported metrics must be discarded without losing the message");
         RunPinArchiveDuplicate(root);
         Console.WriteLine("Native opt-in conversation history contract: all cases passed.");
     }

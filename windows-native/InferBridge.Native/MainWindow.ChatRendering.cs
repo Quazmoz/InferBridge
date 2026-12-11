@@ -95,7 +95,35 @@ public sealed partial class MainWindow
         return container;
     }
 
-    private UIElement BuildChatContent(string speaker, string message)
+    private void ChatJumpLatestButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (GetChatScrollViewer(ChatHistory) is ScrollViewer scroll)
+            scroll.ChangeView(null, scroll.ScrollableHeight, null, true);
+        else if (ChatHistory.Items.Count > 0)
+            ChatHistory.ScrollIntoView(ChatHistory.Items[ChatHistory.Items.Count - 1]);
+    }
+
+    // The ListView owns scrolling and virtualization. Inspect its actual scroll
+    // viewport before a streaming update rather than forcing older replies offscreen.
+    private static ScrollViewer? GetChatScrollViewer(DependencyObject parent)
+    {
+        if (parent is ScrollViewer viewer) return viewer;
+        int count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent);
+        for (int i = 0; i < count; i++)
+        {
+            var found = GetChatScrollViewer(Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i));
+            if (found is not null) return found;
+        }
+        return null;
+    }
+
+    private bool IsChatNearBottom()
+    {
+        var scroll = GetChatScrollViewer(ChatHistory);
+        return scroll is null || scroll.ScrollableHeight - scroll.VerticalOffset < 120;
+    }
+
+    private UIElement BuildChatContent(string speaker, string message, ChatTurn? turn = null)
     {
         var container = new StackPanel { Spacing = 7, Margin = new Thickness(2) };
         var header = new Grid { ColumnSpacing = 10 };
@@ -120,6 +148,24 @@ public sealed partial class MainWindow
         Grid.SetColumn(copyMessage, 1);
         header.Children.Add(copyMessage);
         container.Children.Add(header);
+        var metadata = new List<string>();
+        if (turn?.TimestampUtc is DateTimeOffset time)
+            metadata.Add(time.ToLocalTime().ToString("g", System.Globalization.CultureInfo.CurrentCulture));
+        if (turn?.Stats is { IsValid: true } stats)
+        {
+            if (stats.Model is string model) metadata.Add(model);
+            if (stats.Tokens is int tokens) metadata.Add(tokens + " tokens");
+            if (stats.Tps is double rate)
+                metadata.Add(rate.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
+                    + " tok/s overall");
+        }
+        if (metadata.Count > 0)
+            container.Children.Add(new TextBlock
+            {
+                Text = string.Join(" · ", metadata), TextWrapping = TextWrapping.Wrap,
+                FontSize = 12, Foreground = Ui.ResBrush("TextFillColorSecondaryBrush"),
+                IsTextSelectionEnabled = true,
+            });
         var blocks = ChatMarkdown.Parse(message, out bool truncated);
         foreach (MarkdownBlock block in blocks)
         {

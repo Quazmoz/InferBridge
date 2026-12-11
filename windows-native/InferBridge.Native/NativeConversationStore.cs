@@ -78,7 +78,8 @@ internal sealed class NativeConversationStore
             {
                 ChatTurn? turn = chat.Turns[i];
                 if (turn is null || turn.Role != (i % 2 == 0 ? "user" : "assistant")
-                    || string.IsNullOrWhiteSpace(turn.Content) || turn.Content.Length > 8000)
+                    || string.IsNullOrWhiteSpace(turn.Content) || turn.Content.Length > 8000
+                    || (turn.Stats is not null && (turn.Role != "assistant" || !turn.Stats.IsValid)))
                     throw new InvalidDataException("Invalid saved turn; original file preserved.");
             }
         }
@@ -112,7 +113,8 @@ internal sealed class NativeConversationStore
         {
             ChatTurn turn = turns[i];
             if (turn.Role != (i % 2 == 0 ? "user" : "assistant")
-                || string.IsNullOrWhiteSpace(turn.Content) || turn.Content.Length > 8000)
+                || string.IsNullOrWhiteSpace(turn.Content) || turn.Content.Length > 8000
+                || (turn.Stats is not null && (turn.Role != "assistant" || !turn.Stats.IsValid)))
                 throw new ArgumentException("Cannot save an incomplete chat exchange.");
         }
         string title = string.Join(" ", turns[0].Content.Split(
@@ -283,9 +285,41 @@ internal sealed class NativeConversationStore
                 archived,
                 model_id = string.IsNullOrWhiteSpace(modelId) ? null : modelId,
                 system_prompt = systemPrompt ?? "",
-                messages = turns.Select(turn => new { role = turn.Role, content = turn.Content }),
+                messages = turns.Select(ExportMessage),
             },
         }, new JsonSerializerOptions { WriteIndented = true }) + "\n";
+    }
+
+    private static Dictionary<string, object> ExportMessage(ChatTurn turn)
+    {
+        var message = new Dictionary<string, object> { ["role"] = turn.Role, ["content"] = turn.Content };
+        if (turn.TimestampUtc is DateTimeOffset time)
+            message["timestamp"] = time.ToUnixTimeMilliseconds();
+        if (turn.Role == "assistant" && turn.Stats is { IsValid: true } stats)
+        {
+            var meta = new Dictionary<string, object>();
+            if (stats.Model is string model) meta["model"] = model;
+            if (stats.Tokens is int tokens) meta["tokens"] = tokens;
+            if (stats.Tps is double rate) meta["tps"] = rate;
+            if (meta.Count > 0) message["meta"] = meta;
+        }
+        return message;
+    }
+
+    private static ChatMessageStats? ImportStats(JsonElement message)
+    {
+        if (!message.TryGetProperty("meta", out var meta) || meta.ValueKind != JsonValueKind.Object)
+            return null;
+        string? model = meta.TryGetProperty("model", out var m) && m.ValueKind == JsonValueKind.String
+            ? m.GetString() : null;
+        if (model is not null)
+            model = new string(model.Take(200).Where(ch => !char.IsControl(ch)).ToArray());
+        int? tokens = meta.TryGetProperty("tokens", out var t) && t.ValueKind == JsonValueKind.Number
+            && t.TryGetInt32(out int count) && count is >= 0 and <= 1_000_000 ? count : null;
+        double? rate = meta.TryGetProperty("tps", out var s) && s.ValueKind == JsonValueKind.Number
+            && s.TryGetDouble(out double speed) && double.IsFinite(speed) && speed >= 0 ? speed : null;
+        if (string.IsNullOrEmpty(model)) model = null;
+        return model is null && tokens is null && rate is null ? null : new ChatMessageStats(model, tokens, rate);
     }
 
     private static string SafeTitle(string title)
@@ -343,7 +377,15 @@ internal sealed class NativeConversationStore
                     || !message.TryGetProperty("content", out var content)
                     || content.ValueKind != JsonValueKind.String)
                     throw new InvalidDataException("Imported messages may only be user or assistant text.");
-                turns.Add(new ChatTurn(role, content.GetString() ?? ""));
+                DateTimeOffset? timestamp = message.TryGetProperty("timestamp", out var stamp)
+                    && stamp.ValueKind == JsonValueKind.Number && stamp.TryGetInt64(out long ms)
+                    && ms is >= -62135596800000 and <= 253402300799999
+                    ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : null;
+                turns.Add(new ChatTurn(role, content.GetString() ?? "")
+                {
+                    TimestampUtc = timestamp,
+                    Stats = role == "assistant" ? ImportStats(message) : null,
+                });
             }
             // Keep the newest complete, valid user/assistant pairs.
             var kept = new List<ChatTurn>();

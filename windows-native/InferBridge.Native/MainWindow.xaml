@@ -1439,10 +1439,19 @@
                     </Border>
                     </StackPanel>
                     <Grid Grid.Row="1" MinHeight="0">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="*" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
                         <ListView x:Name="ChatHistory"
                                   SelectionMode="None"
                                   HorizontalContentAlignment="Stretch"
                                   AutomationProperties.Name="Conversation history" />
+                        <Button x:Name="ChatJumpLatestButton" Grid.Row="1" Content="Jump to latest"
+                                HorizontalAlignment="Right"
+                                Margin="0,4,0,0" Visibility="Collapsed"
+                                Click="ChatJumpLatestButton_Click"
+                                AutomationProperties.Name="Jump to latest message" />
                         <!-- First-run guidance; the action appears only when a model is still needed. -->
                         <StackPanel x:Name="ChatEmptyState" Spacing="8"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"

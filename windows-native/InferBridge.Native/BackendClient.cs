@@ -64,7 +64,31 @@ internal sealed class EngineRequestException(string message, HuggingFaceAccessIs
     public HuggingFaceAccessIssue? HuggingFaceAccess { get; } = huggingFaceAccess;
 }
 
-internal sealed record ChatTurn(string Role, string Content);
+internal sealed record ChatTurn(string Role, string Content)
+{
+    // Display-only metadata: BuildChatMessages sends only role and content.
+    public DateTimeOffset? TimestampUtc { get; init; }
+    public ChatMessageStats? Stats { get; init; }
+}
+
+/// <summary>Per-reply measurements. TPS includes first-token latency, as in the web UI.</summary>
+internal sealed record ChatMessageStats(string? Model, int? Tokens, double? Tps)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsValid =>
+        (Model is null || (Model.Length is > 0 and <= 200 && !Model.Any(char.IsControl)))
+        && (Tokens is null or (>= 0 and <= 1_000_000))
+        && (Tps is null || (double.IsFinite(Tps.Value) && Tps.Value >= 0));
+
+    public static ChatMessageStats FromReply(string modelId, ChatUsage? usage, double totalMs)
+    {
+        string model = new string(modelId.Take(200).Where(ch => !char.IsControl(ch)).ToArray());
+        double? rate = usage is { CompletionTokens: > 0 } && double.IsFinite(totalMs) && totalMs > 0
+            ? Math.Round(usage.CompletionTokens * 1000.0 / totalMs, 1) : null;
+        return new ChatMessageStats(model.Length > 0 ? model : null, usage?.CompletionTokens,
+            rate is double value && double.IsFinite(value) ? value : null);
+    }
+}
 
 /// <summary>Engine-reported token counts for one completed streamed reply.</summary>
 internal sealed record ChatUsage(int PromptTokens, int CompletionTokens)

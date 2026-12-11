@@ -55,7 +55,8 @@ passed Windows hardware certification.
 ### Remaining intentional gaps
 
 - Web-only: `trust_remote_code` Hugging Face conversions and model definitions that enable it (deliberate, for security: native never enables remote repository code).
-- Left out of native on purpose: per-message timestamps and per-message stats (native keeps the last-reply stats strip), queue-a-message-while-loading (native Send stays disabled while a model operation runs), and a jump-to-latest button.
+- Native chat now shows recorded message timestamps, per-reply model/token/overall-throughput metadata, and a Jump to latest button. Streaming follows only near the bottom. The last-reply stats strip still reports decode throughput separately. Native history and JSON preserve recorded timestamps; the browser's existing exchange format preserves the shared `meta` fields but discards timestamps, so older/imported messages without one remain unlabeled. Windows interaction and accessibility qualification remain pending.
+- Still missing from native: queue-a-message-while-loading (native Send stays disabled while a model operation runs).
 - Neither side: full CommonMark, an embedding playground, automatic native↔browser conversation and preference sync.
 
 ## Windows launch qualification inventory

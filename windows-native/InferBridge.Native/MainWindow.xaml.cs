@@ -916,7 +916,7 @@ public sealed partial class MainWindow : Window
         ChatHistory.Items.Clear();
         UpdateChatEmptyState();
         foreach (var turn in saved.Turns)
-            AppendChat(turn.Role == "user" ? "You" : "InferBridge", turn.Content);
+            AppendChat(turn.Role == "user" ? "You" : "InferBridge", turn.Content, turn: turn);
         PromptBox.Text = string.Empty;
         // Never mix a restored transcript with a different model. Loading an
         // unavailable model remains an explicit Model library operation.
@@ -1870,6 +1870,8 @@ public sealed partial class MainWindow : Window
 
         List<ChatTurn> pending = regenerate ? ChatTranscript.ForRegenerate(_turns)
             : ChatTranscript.ForRequest(_turns, new ChatTurn("user", prompt));
+        if (!regenerate)
+            pending[^1] = pending[^1] with { TimestampUtc = DateTimeOffset.UtcNow };
         ListViewItem? replacedItem = regenerate
             ? ChatHistory.Items.OfType<ListViewItem>().LastOrDefault() : null;
 
@@ -1898,7 +1900,7 @@ public sealed partial class MainWindow : Window
             if (replacedItem is not null) replacedItem.Visibility = Visibility.Collapsed;
             else
                 userItem = AppendChat("You", context.Images.Count == 0 ? prompt
-                    : prompt + "\n\n(" + context.Images.Count + " image(s) attached)");
+                    : prompt + "\n\n(" + context.Images.Count + " image(s) attached)", turn: pending[^1]);
             assistantItem = AppendChat("InferBridge", "Generating…", preview: true);
             long lastPreviewTick = 0;
             // Client-side timing for the stats strip (includes loopback HTTP).
@@ -1921,8 +1923,9 @@ public sealed partial class MainWindow : Window
                             return;
                         if (assistantItem?.Content is Border { Child: TextBlock text })
                         {
+                            bool follow = IsChatNearBottom();
                             text.Text = "InferBridge\n" + preview;
-                            ChatHistory.ScrollIntoView(assistantItem);
+                            if (follow) ChatHistory.ScrollIntoView(assistantItem);
                         }
                     });
                 }, send.Token, generation, context, value => usage = value);
@@ -1933,11 +1936,16 @@ public sealed partial class MainWindow : Window
             _conversationModelId = modelId;
             _turns.Clear();
             _turns.AddRange(pending);
-            _turns.Add(new ChatTurn("assistant", answer[..Math.Min(answer.Length, 8000)]));
+            var reply = new ChatTurn("assistant", answer[..Math.Min(answer.Length, 8000)])
+            {
+                TimestampUtc = DateTimeOffset.UtcNow,
+                Stats = ChatMessageStats.FromReply(modelId, usage, timer.Elapsed.TotalMilliseconds),
+            };
+            _turns.Add(reply);
             if (assistantItem?.Content is Border assistantBubble)
                 assistantBubble.Child = BuildChatContent("InferBridge", answer.Length > 8000
                     ? answer[..8000] + "\n… Response truncated for the native conversation."
-                    : answer);
+                    : answer, reply);
             committed = true;
             if (replacedItem is not null) ChatHistory.Items.Remove(replacedItem);
             long firstTicks = Interlocked.Read(ref firstTokenTicks);
@@ -2026,6 +2034,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdateChatEmptyState()
     {
+        ChatJumpLatestButton.Visibility = ChatHistory.Items.Count == 0
+            ? Visibility.Collapsed : Visibility.Visible;
         ChatEmptyState.Visibility = ChatHistory.Items.Count == 0
             ? Visibility.Visible : Visibility.Collapsed;
         bool needsModel = _engineConnected && _rejectedApiKey is null && ChatModelPicker.Items.Count == 0;
@@ -2041,7 +2051,7 @@ public sealed partial class MainWindow : Window
     private void ChatEmptyActionButton_Click(object sender, RoutedEventArgs args) =>
         NavigateTo("models");
 
-    private ListViewItem AppendChat(string speaker, string message, bool preview = false)
+    private ListViewItem AppendChat(string speaker, string message, bool preview = false, ChatTurn? turn = null)
     {
         bool isUser = speaker == "You";
         var bubble = new Border
@@ -2052,7 +2062,7 @@ public sealed partial class MainWindow : Window
                 TextWrapping = TextWrapping.Wrap,
                 IsTextSelectionEnabled = true,
                 Margin = new Thickness(8),
-            } : BuildChatContent(speaker, message),
+            } : BuildChatContent(speaker, message, turn),
             CornerRadius = new CornerRadius(10),
             Padding = new Thickness(10, 8, 10, 8),
             Margin = isUser ? new Thickness(56, 5, 8, 5) : new Thickness(8, 5, 56, 5),

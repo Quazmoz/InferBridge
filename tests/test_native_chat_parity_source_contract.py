@@ -378,3 +378,22 @@ def test_check_for_newly_verified_models_mirrors_the_web_refresh() -> None:
         "refresh summary did not map added/updated/conflicts",
     ):
         assert requirement in tests
+
+
+def test_native_transcript_metadata_and_jump_to_latest() -> None:
+    root = _xaml()
+    button = _named(_named(root, "ChatPanel"), "ChatJumpLatestButton")
+    assert button.get("Click") == "ChatJumpLatestButton_Click"
+    assert button.get("AutomationProperties.Name") == "Jump to latest message"
+    renderer = _source("MainWindow.ChatRendering.cs")
+    assert "scroll.ChangeView(null, scroll.ScrollableHeight, null, true)" in renderer
+    assert "scroll.ScrollableHeight - scroll.VerticalOffset < 120" in renderer
+    window = _source("MainWindow.xaml.cs")
+    generate = _body(window, "private async Task GenerateReplyAsync(bool regenerate)")
+    assert "if (follow) ChatHistory.ScrollIntoView(assistantItem);" in generate
+    assert "TimestampUtc = DateTimeOffset.UtcNow" in generate
+    assert "ChatMessageStats.FromReply(modelId, usage, timer.Elapsed.TotalMilliseconds)" in generate
+    assert "turn: turn" in window and "turn: turn" in _source("MainWindow.ChatTools.cs")
+    backend = _source("BackendClient.cs")
+    request = _body(backend, "internal static object[] BuildChatMessages")
+    assert "TimestampUtc" not in request and ".Stats" not in request
