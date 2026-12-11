@@ -392,7 +392,8 @@ def test_native_transcript_metadata_and_jump_to_latest() -> None:
     generate = _body(window, "private async Task GenerateReplyAsync(bool regenerate)")
     assert "if (follow) ChatHistory.ScrollIntoView(assistantItem);" in generate
     assert "TimestampUtc = DateTimeOffset.UtcNow" in generate
-    assert "ChatMessageStats.FromReply(modelId, usage, timer.Elapsed.TotalMilliseconds)" in generate
+    metrics_call = "ChatMessageStats.FromReply(modelId, usage, timer.Elapsed.TotalMilliseconds)"
+    assert metrics_call in generate
     assert "turn: turn" in window and "turn: turn" in _source("MainWindow.ChatTools.cs")
     backend = _source("BackendClient.cs")
     request = _body(backend, "internal static object[] BuildChatMessages")
