@@ -366,6 +366,11 @@ public sealed partial class MainWindow
                 out string error))
                 throw new ArgumentException(error);
             // Saving also applies them to this chat, like the browser settings panel.
+            if (_queuedChatPrompt is not null && (_generationOptions != requested || _systemPrompt != prompt))
+            {
+                ClearQueuedChatPrompt("Generation settings changed; the queued prompt was not sent.");
+                UpdateChatButtons();
+            }
             _generationOptions = requested;
             _systemPrompt = prompt;
             GenerationSettingsInfo.Title = "Saved as your defaults";

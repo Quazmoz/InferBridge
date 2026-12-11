@@ -916,6 +916,7 @@ public sealed partial class MainWindow : Window
         UpdateSavedChatFlagLabels();
         if (SavedChatsPicker.SelectedItem is not ComboBoxItem { Tag: NativeConversationStore.SavedChat saved })
             return;
+        ParkCurrentQueuedPrompt();
         _currentConversationId = saved.Id;
         _conversationModelId = saved.ModelId;
         _ejectedModelId = null; // Opening a chat is an explicit model choice.
@@ -1060,7 +1061,7 @@ public sealed partial class MainWindow : Window
     {
         // Inventory polling is not an intentional conversation/model change.
         if (_updatingModelPicker) return;
-        ClearQueuedChatPrompt();
+        ParkCurrentQueuedPrompt();
         _chatLoadError = null;
         // Any pick is explicit, including the model that was just ejected.
         _ejectedModelId = null;
@@ -2060,6 +2061,7 @@ public sealed partial class MainWindow : Window
     private void NewChatButton_Click(object sender, RoutedEventArgs args)
     {
         if (_chatBusy) return;
+        ParkCurrentQueuedPrompt();
         _turns.Clear();
         ChatHistory.Items.Clear();
         UpdateChatEmptyState();

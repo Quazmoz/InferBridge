@@ -10,6 +10,175 @@ public sealed partial class MainWindow
     private string? _verifiedChatSessionNonce;
     private string? _preparingChatModelId;
     private string? _queueNotice;
+    private readonly Dictionary<string, ParkedChatDraft> _parkedChatDrafts = new(StringComparer.Ordinal);
+    private bool _pendingDraftDialogOpen;
+
+    private void ParkCurrentQueuedPrompt()
+    {
+        if (_queuedChatPrompt is not { } queued) return;
+        var draft = ParkedChatDraft.FromQueue(queued, _turns);
+        if (draft.ExpiresUtc <= DateTimeOffset.UtcNow)
+        {
+            ClearQueuedChatPrompt("Queued prompt expired. The text remains in the composer.");
+            return;
+        }
+        _parkedChatDrafts[draft.Id] = draft;
+        ClearQueuedChatPrompt();
+        PromptBox.Text = string.Empty;
+        _queueNotice = "Queued text parked. Open Pending drafts to recover it.";
+        UpdateQueuedChatPromptUi();
+    }
+
+    private void UpdatePendingDraftControls()
+    {
+        if (PendingDraftsButton is null || ParkPromptButton is null) return;
+        foreach (string id in _parkedChatDrafts.Where(row => row.Value.ExpiresUtc <= DateTimeOffset.UtcNow)
+            .Select(row => row.Key).ToArray())
+            _parkedChatDrafts.Remove(id);
+        PendingDraftsButton.Content = _parkedChatDrafts.Count == 0 ? "Pending drafts"
+            : "Pending drafts (" + _parkedChatDrafts.Count + ")";
+        PendingDraftsButton.IsEnabled = !_chatBusy && !_isManaging && !_quitting
+            && !_pendingDraftDialogOpen && !_closing.IsCancellationRequested;
+        ParkPromptButton.Visibility = _queuedChatPrompt is not null
+            ? Visibility.Visible : Visibility.Collapsed;
+        ParkPromptButton.IsEnabled = !_chatBusy && !_isManaging && !_quitting;
+    }
+
+    private void ParkPromptButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (_chatBusy || _isManaging || _quitting) return;
+        ParkCurrentQueuedPrompt();
+        UpdateChatButtons();
+    }
+
+    private async void PendingDraftsButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (_chatBusy || _isManaging || _quitting || _pendingDraftDialogOpen
+            || _closing.IsCancellationRequested) return;
+        _pendingDraftDialogOpen = true;
+        UpdatePendingDraftControls();
+        try
+        {
+            var store = ParkedDraftStore.ForCurrentInstallation();
+            var saved = store.Read();
+            var now = DateTimeOffset.UtcNow;
+            var drafts = saved.Concat(_parkedChatDrafts.Values)
+                .GroupBy(item => item.Id).Select(group => group.Last())
+                .OrderBy(item => item.ExpiresUtc).ToArray();
+            var picker = new ComboBox
+            {
+                Header = "Choose a pending text draft",
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+            };
+            foreach (var draft in drafts)
+                picker.Items.Add(new ComboBoxItem
+                {
+                    Content = (draft.ExpiresUtc <= now ? "Expired · " : "")
+                        + (saved.Any(item => item.Id == draft.Id) ? "Saved · " : "")
+                        + draft.Label,
+                    Tag = draft,
+                });
+            if (picker.Items.Count > 0) picker.SelectedIndex = 0;
+            var panel = new StackPanel { Spacing = 10 };
+            panel.Children.Add(Ui.Text("Parked prompts never run in the background. Opening restores a draft as a new chat; review it and select Send or Queue again. Save locally writes readable text, including its transcript and system prompt, to this PC."));
+            panel.Children.Add(picker);
+            if (drafts.Length == 0)
+                panel.Children.Add(Ui.Text("No pending drafts. Queue a prompt, then park it or switch chats."));
+            var dialog = new ContentDialog
+            {
+                XamlRoot = ((FrameworkElement)Content).XamlRoot,
+                Title = "Pending drafts",
+                Content = panel,
+                PrimaryButtonText = "Open draft",
+                SecondaryButtonText = "Save locally",
+                CloseButtonText = "Close",
+                IsPrimaryButtonEnabled = drafts.Length > 0,
+                IsSecondaryButtonEnabled = drafts.Length > 0,
+                DefaultButton = ContentDialogButton.Close,
+            };
+            var discard = new Button { Content = "Discard selected draft", IsEnabled = drafts.Length > 0 };
+            discard.Click += (_, _) =>
+            {
+                if (picker.SelectedItem is not ComboBoxItem { Tag: ParkedChatDraft item }) return;
+                try
+                {
+                    if (saved.Any(entry => entry.Id == item.Id))
+                        store.Remove(saved.Single(entry => entry.Id == item.Id));
+                    _parkedChatDrafts.Remove(item.Id);
+                    picker.Items.Remove(picker.SelectedItem);
+                    if (picker.Items.Count > 0) picker.SelectedIndex = 0;
+                    else dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = discard.IsEnabled = false;
+                    UpdatePendingDraftControls();
+                }
+                catch (Exception error) when (IsHistoryStorageError(error))
+                {
+                    ShowChatInfo("Draft not discarded", "Local pending storage could not be safely updated.",
+                        InfoBarSeverity.Warning);
+                }
+            };
+            panel.Children.Add(discard);
+            var result = await dialog.ShowAsync();
+            if (_closing.IsCancellationRequested || _chatBusy || _isManaging
+                || picker.SelectedItem is not ComboBoxItem { Tag: ParkedChatDraft selected }) return;
+            if (result == ContentDialogResult.Secondary)
+            {
+                store.Save(selected, DateTimeOffset.UtcNow);
+                _parkedChatDrafts.Remove(selected.Id);
+                ShowChatInfo("Draft saved locally", "It can be opened after restarting InferBridge. Nothing will send automatically.",
+                    InfoBarSeverity.Success);
+            }
+            else if (result == ContentDialogResult.Primary)
+            {
+                if (selected.ExpiresUtc <= DateTimeOffset.UtcNow)
+                    throw new InvalidDataException("This draft expired. Discard it from Pending drafts.");
+                // Consume before restoring. A saved transcript must never replace
+                // the original conversation or silently authorize a new request.
+                ParkCurrentQueuedPrompt();
+                if (saved.Any(entry => entry.Id == selected.Id))
+                    store.Remove(saved.Single(entry => entry.Id == selected.Id));
+                _parkedChatDrafts.Remove(selected.Id);
+                _currentConversationId = Guid.NewGuid().ToString("N");
+                _conversationModelId = selected.ModelId;
+                _ejectedModelId = null;
+                _turns.Clear();
+                _turns.AddRange(selected.Turns);
+                ResetGenerationSettings();
+                _generationOptions = selected.Generation;
+                _systemPrompt = selected.SystemPrompt;
+                MaxTokensBox.Value = selected.Generation.MaxTokens;
+                TemperatureBox.Value = selected.Generation.Temperature;
+                TopPBox.Value = selected.Generation.TopP;
+                SystemPromptBox.Text = selected.SystemPrompt ?? "";
+                ChatHistory.Items.Clear();
+                foreach (var turn in _turns)
+                    AppendChat(turn.Role == "user" ? "You" : "InferBridge", turn.Content, turn: turn);
+                var option = ChatModelPicker.Items.Cast<ComboBoxItem>()
+                    .FirstOrDefault(item => (string?)item.Tag == selected.ModelId);
+                _updatingModelPicker = true;
+                try { ChatModelPicker.SelectedItem = option; }
+                finally { _updatingModelPicker = false; }
+                PromptBox.Text = selected.Prompt;
+                RefreshSavedChats();
+                UpdateChatEmptyState();
+                UpdateChatButtons();
+                ScheduleContextBudget();
+                ShowChatInfo("Pending draft opened", option is null
+                    ? "Original model unavailable. Install it before sending."
+                    : "Review the draft and select Send or Queue. Nothing was sent automatically.",
+                    InfoBarSeverity.Informational);
+            }
+        }
+        catch (Exception error) when (IsHistoryStorageError(error))
+        {
+            ShowChatInfo("Pending draft unavailable", "The draft or local storage could not be safely opened or updated. Existing files were preserved.",
+                InfoBarSeverity.Warning);
+        }
+        finally
+        {
+            _pendingDraftDialogOpen = false;
+            if (!_closing.IsCancellationRequested) UpdateChatButtons();
+        }
+    }
 
     private bool ChatPreparationReady => !_chatBusy && !_quitting && !_allowClose
         && !_closing.IsCancellationRequested && _engineConnected && _rejectedApiKey is null
@@ -28,6 +197,7 @@ public sealed partial class MainWindow
     private void UpdateQueuedChatPromptUi()
     {
         if (QueueChatPromptButton is null || QueuedChatPromptText is null) return;
+        UpdatePendingDraftControls();
         bool pending = _queuedChatPrompt is not null;
         ModelAction? action = ChatPreparationAction;
         bool hasText = !string.IsNullOrWhiteSpace(PromptBox?.Text);
@@ -86,8 +256,25 @@ public sealed partial class MainWindow
         }
         _queueNotice = null;
         if (prompt.Length > 0)
-            _queuedChatPrompt = new QueuedChatPrompt(_currentConversationId, model.Id, session,
+        {
+            UpdatePendingDraftControls();
+            if (_parkedChatDrafts.Count >= ParkedChatDraft.MaximumDrafts)
+            {
+                _queueNotice = "Pending drafts are full. Open or discard a parked draft before queueing another.";
+                UpdateQueuedChatPromptUi();
+                return;
+            }
+            var queued = new QueuedChatPrompt(_currentConversationId, model.Id, session,
                 prompt, _generationOptions, _systemPrompt, DateTimeOffset.UtcNow.AddHours(24));
+            try { _ = ParkedChatDraft.FromQueue(queued, _turns); }
+            catch (Exception error) when (IsHistoryStorageError(error))
+            {
+                _queueNotice = "This conversation exceeds the recoverable draft limits. Send when ready.";
+                UpdateQueuedChatPromptUi();
+                return;
+            }
+            _queuedChatPrompt = queued;
+        }
         if (action is ModelAction start)
         {
             // Explicit user action only. The normal model path owns confirmation,
@@ -119,7 +306,7 @@ public sealed partial class MainWindow
         }
         if (decision != QueuedPromptDecision.Send || _pendingModels is not null || _chatBusy
             || _isRefreshing || _isManaging || ChatModelRebuilding || _quitting || _allowClose
-            || _closePromptOpen || _closing.IsCancellationRequested
+            || _closePromptOpen || _pendingDraftDialogOpen || _closing.IsCancellationRequested
             || SelectedChatModel?.Status != "loaded") return;
 
         // Consume before the first await. GenerateReplyAsync retains the draft on

@@ -1557,6 +1557,12 @@
                                         Click="QueueChatPromptButton_Click"
                                         ToolTipService.ToolTip="Prepare the selected model or queue a prompt until it is ready."
                                         AutomationProperties.Name="Queue prompt until model is loaded" />
+                                <Button x:Name="ParkPromptButton" Content="Park prompt" Visibility="Collapsed"
+                                        Click="ParkPromptButton_Click"
+                                        ToolTipService.ToolTip="Keep the queued prompt as a draft without sending." />
+                                <Button x:Name="PendingDraftsButton" Content="Pending drafts"
+                                        Click="PendingDraftsButton_Click"
+                                        ToolTipService.ToolTip="Open, save locally or discard parked chat drafts." />
                                 <TextBlock x:Name="QueuedChatPromptText" Visibility="Collapsed"
                                            VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="560"
                                            AutomationProperties.LiveSetting="Polite"

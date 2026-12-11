@@ -657,7 +657,8 @@ def test_native_saved_conversations_are_opt_in_and_atomic():
     assert "SavedChatsPicker_SelectionChanged" in window
     assert "DeleteSavedChatButton_Click" in window
     assert "if (!_closing.IsCancellationRequested && !committed)" in window
-    assert "File.Move(temporary, _path, overwrite: true)" in store
+    assert "WriteAtomic(_path, bytes);" in store
+    assert "File.Move(temporary, path, overwrite: true)" in store
     assert "MaximumFileBytes" in store
     assert "MaximumConversations" in store
     assert "Invalid saved turn; original file preserved." in store

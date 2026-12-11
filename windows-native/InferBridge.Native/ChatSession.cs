@@ -62,6 +62,45 @@ internal sealed record QueuedChatPrompt(string ConversationId, string ModelId, s
     }
 }
 
+/// <summary>Recoverable text draft, deliberately without engine identity or send authorization.</summary>
+internal sealed record ParkedChatDraft(string Id, string ModelId, string Prompt,
+    GenerationOptions Generation, string? SystemPrompt, DateTimeOffset ExpiresUtc, List<ChatTurn> Turns)
+{
+    public const int MaximumDrafts = 8;
+
+    public static ParkedChatDraft FromQueue(QueuedChatPrompt prompt, IReadOnlyList<ChatTurn> turns)
+    {
+        var draft = new ParkedChatDraft(Guid.NewGuid().ToString("N"), prompt.ModelId, prompt.Prompt,
+            prompt.Generation, prompt.SystemPrompt, prompt.ExpiresUtc, turns.ToList());
+        draft.Validate();
+        return draft;
+    }
+
+    public void Validate()
+    {
+        if (!Guid.TryParseExact(Id, "N", out _) || string.IsNullOrWhiteSpace(ModelId)
+            || ModelId.Length > 512 || ModelId.Any(char.IsControl)
+            || string.IsNullOrWhiteSpace(Prompt) || Prompt.Length > 8000
+            || Generation is null || ExpiresUtc == default || Turns is null
+            || Turns.Any(turn => turn is null || turn.Content is null))
+            throw new InvalidDataException("Invalid parked chat draft.");
+        Generation.Validate();
+        new ChatRequestContext(SystemPrompt, Array.Empty<ChatImage>()).Validate();
+        if (Turns.Count > 0) _ = NativeConversationStore.Create(Id, ModelId, Turns);
+    }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Label
+    {
+        get
+        {
+            string preview = string.Join(" ", Prompt.Split((char[]?)null,
+                StringSplitOptions.RemoveEmptyEntries));
+            return ModelId + " · " + preview[..Math.Min(80, preview.Length)];
+        }
+    }
+}
+
 /// <summary>Model lifecycle rules shared by Chat (Eject, picker loads) and Model library.</summary>
 internal static class ModelLifecycle
 {

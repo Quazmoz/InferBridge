@@ -18,6 +18,34 @@ internal static class NativeConversationContractTests
 
     internal static void Run(string root)
     {
+        var draftNow = DateTimeOffset.UtcNow;
+        string pendingPath = Path.Combine(root, "pending-drafts-contract.json");
+        var pendingStore = new ParkedDraftStore(pendingPath);
+        var draftQueue = new QueuedChatPrompt(Guid.NewGuid().ToString("N"), "model-a",
+            "never-persist-session", "pending question", new GenerationOptions(128, 0.2, 0.8),
+            "system instruction", draftNow.AddHours(1));
+        var draft = ParkedChatDraft.FromQueue(draftQueue, []);
+        pendingStore.Save(draft, draftNow);
+        var restoredDraft = new ParkedDraftStore(pendingPath).Read().Single();
+        Check(restoredDraft.Prompt == draft.Prompt && restoredDraft.Generation == draft.Generation
+            && restoredDraft.SystemPrompt == draft.SystemPrompt && restoredDraft.Turns.Count == 0,
+            "pending draft did not survive reopening its store");
+        Check(!File.ReadAllText(pendingPath).Contains("never-persist-session", StringComparison.Ordinal),
+            "pending draft persisted send authorization");
+        pendingStore.Save(draft with { Prompt = "edited" }, draftNow);
+        Check(pendingStore.Read().Count == 1 && pendingStore.Read()[0].Prompt == "edited",
+            "pending draft was duplicated on save");
+        Expect<InvalidDataException>(() => pendingStore.Save(draft with { ExpiresUtc = draftNow }, draftNow),
+            "expired draft accepted");
+        Expect<InvalidDataException>(() => pendingStore.Remove(draft),
+            "stale saved draft removed a newer revision");
+        pendingStore.Remove(pendingStore.Read().Single());
+        Check(new ParkedDraftStore(pendingPath).Read().Count == 0,
+            "consumed draft reappeared after restart");
+        File.WriteAllText(pendingPath, "{broken");
+        Expect<JsonException>(() => pendingStore.Save(draft, draftNow),
+            "corrupt pending file silently overwritten");
+        Check(File.ReadAllText(pendingPath) == "{broken", "corrupt pending file was modified");
         string folder = Path.Combine(root, "local-conversation-history");
         string filename = Path.Combine(folder, "native-conversations.json");
         var storage = new NativeConversationStore(filename);

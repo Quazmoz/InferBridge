@@ -421,12 +421,17 @@ internal sealed class NativeConversationStore
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, chats));
         if (bytes.Length > MaximumFileBytes)
             throw new InvalidDataException("Conversation history size limit reached.");
-        string folder = Path.GetDirectoryName(_path)
+        WriteAtomic(_path, bytes);
+    }
+
+    internal static void WriteAtomic(string path, byte[] bytes)
+    {
+        string folder = Path.GetDirectoryName(path)
             ?? throw new InvalidDataException("Invalid conversation history directory.");
         Directory.CreateDirectory(folder);
         RejectReparsePoint(folder);
-        if (File.Exists(_path)) RejectReparsePoint(_path);
-        string temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        if (File.Exists(path)) RejectReparsePoint(path);
+        string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
             using (var stream = new FileStream(temporary, FileMode.CreateNew,
@@ -435,8 +440,8 @@ internal sealed class NativeConversationStore
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
-            if (File.Exists(_path)) RejectReparsePoint(_path);
-            File.Move(temporary, _path, overwrite: true);
+            if (File.Exists(path)) RejectReparsePoint(path);
+            File.Move(temporary, path, overwrite: true);
         }
         finally
         {
@@ -444,9 +449,88 @@ internal sealed class NativeConversationStore
         }
     }
 
-    private static void RejectReparsePoint(string path)
+    internal static void RejectReparsePoint(string path)
     {
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
             throw new IOException("A linked conversation history path is not supported.");
+    }
+}
+
+/// <summary>Explicit local draft recovery, not a persistent generation queue.</summary>
+internal sealed class ParkedDraftStore(string path)
+{
+    private const int MaximumBytes = 2 * 1024 * 1024;
+    private sealed record Envelope(int Version, List<ParkedChatDraft> Drafts);
+
+    public static ParkedDraftStore ForCurrentInstallation() =>
+        new(Path.Combine(Path.GetDirectoryName(NativeDataPaths.ResolveMetadataFile())
+            ?? throw new IOException("Invalid data root."), "native-pending-drafts.json"));
+
+    public IReadOnlyList<ParkedChatDraft> Read()
+    {
+        if (!File.Exists(path)) return Array.Empty<ParkedChatDraft>();
+        NativeConversationStore.RejectReparsePoint(Path.GetDirectoryName(path)
+            ?? throw new IOException("Invalid draft directory."));
+        NativeConversationStore.RejectReparsePoint(path);
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+        if (stream.Length is < 1 or > MaximumBytes)
+            throw new InvalidDataException("Invalid pending draft file size.");
+        byte[] bytes = new byte[checked((int)stream.Length)];
+        stream.ReadExactly(bytes);
+        var envelope = JsonSerializer.Deserialize<Envelope>(bytes,
+            new JsonSerializerOptions { MaxDepth = 12 });
+        if (envelope is null || envelope.Version != 1 || envelope.Drafts is null
+            || envelope.Drafts.Count > ParkedChatDraft.MaximumDrafts)
+            throw new InvalidDataException("Invalid pending draft file.");
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var draft in envelope.Drafts)
+        {
+            if (draft is null || !ids.Add(draft.Id))
+                throw new InvalidDataException("Duplicate or invalid pending draft.");
+            draft.Validate();
+        }
+        return envelope.Drafts;
+    }
+
+    private FileStream Lock()
+    {
+        string folder = Path.GetDirectoryName(path) ?? throw new IOException("Invalid draft directory.");
+        Directory.CreateDirectory(folder);
+        NativeConversationStore.RejectReparsePoint(folder);
+        string lockPath = path + ".lock";
+        if (File.Exists(lockPath)) NativeConversationStore.RejectReparsePoint(lockPath);
+        return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    }
+
+    public void Save(ParkedChatDraft draft, DateTimeOffset now)
+    {
+        draft.Validate();
+        if (draft.ExpiresUtc <= now) throw new InvalidDataException("Pending draft expired.");
+        using var lease = Lock();
+        var drafts = Read().Where(item => item.ExpiresUtc > now
+            && item.Id != draft.Id).ToList();
+        if (drafts.Count >= ParkedChatDraft.MaximumDrafts)
+            throw new InvalidDataException("Pending draft storage is full.");
+        drafts.Add(draft);
+        Write(drafts);
+    }
+
+    public void Remove(ParkedChatDraft expected)
+    {
+        using var lease = Lock();
+        var drafts = Read().ToList();
+        var current = drafts.FirstOrDefault(item => item.Id == expected.Id);
+        if (current is null || (current with { Turns = expected.Turns }) != expected
+            || !current.Turns.SequenceEqual(expected.Turns))
+            throw new InvalidDataException("Saved draft changed. Reopen Pending drafts.");
+        drafts.Remove(current);
+        Write(drafts);
+    }
+
+    private void Write(List<ParkedChatDraft> drafts)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new Envelope(1, drafts));
+        if (bytes.Length > MaximumBytes) throw new InvalidDataException("Pending draft storage is full.");
+        NativeConversationStore.WriteAtomic(path, bytes);
     }
 }

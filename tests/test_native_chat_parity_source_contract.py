@@ -426,7 +426,18 @@ def test_native_composer_explicitly_prepares_models() -> None:
     click = _body(queue, "private async void QueueChatPromptButton_Click")
     assert "Download and send" in queue and "Download and load" in queue
     assert "await ManageModelAsync(start, model, fromChat: true);" in click
-    assert click.index("_queuedChatPrompt = new") < click.index("await ManageModelAsync")
+    assert click.index("_queuedChatPrompt = queued") < click.index("await ManageModelAsync")
     manage = _body(window, "private async Task ManageModelAsync")
     assert "ResolveLoadedPeersAsync(model, action)" in manage
     assert "ClearQueuedChatPrompt(" in manage
+
+
+def test_parked_drafts_require_explicit_recovery_and_send() -> None:
+    queue = _source("MainWindow.ChatQueue.cs")
+    restore = _body(queue, "private async void PendingDraftsButton_Click")
+    assert "store.Save(selected, DateTimeOffset.UtcNow)" in restore
+    consume = "store.Remove(saved.Single(entry => entry.Id == selected.Id))"
+    assert restore.index(consume) < restore.index("_currentConversationId = Guid.NewGuid()")
+    assert "GenerateReplyAsync" not in restore
+    assert "ManageModelAsync" not in restore
+    assert "ParkCurrentQueuedPrompt();" in _source("MainWindow.xaml.cs")

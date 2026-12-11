@@ -184,6 +184,7 @@ public sealed partial class MainWindow
                 ? imported.ModelId : SelectedModelId;
             if (modelId is null)
                 throw new InvalidDataException("Select a chat model before importing a conversation without one.");
+            ParkCurrentQueuedPrompt();
             _currentConversationId = Guid.NewGuid().ToString("N");
             _conversationModelId = modelId;
             _turns.Clear();
