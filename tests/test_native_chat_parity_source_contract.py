@@ -464,6 +464,6 @@ def test_native_transcript_search_uses_rendered_message_identity() -> None:
     assert _named(root, "ChatFindButton").get("Click") == "ChatFindButton_Click"
     renderer = _source("MainWindow.ChatRendering.cs")
     assert "ChatTranscript.SearchPreview(turn.Content, query.Text)" in renderer
-    assert "ChatHistory.Items.Contains(item)" in renderer
+    assert "ChatHistory.Items.Contains(targetItem)" in renderer
     assert "conversation == _currentConversationId" in renderer
     assert "assistantItem.Tag = reply;" in _source("MainWindow.xaml.cs")

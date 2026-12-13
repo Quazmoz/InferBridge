@@ -73,3 +73,27 @@ def test_native_message_timestamps_survive_browser_json_round_trip() -> None:
     assert script.count("if (timestamp !== null) output.timestamp = timestamp;") == 2
     assert "Number.isSafeInteger(value)" in script
     assert "value <= 253402300799999" in script
+
+
+def test_native_message_timestamp_validation_matches_exchange_bounds() -> None:
+    import shutil
+    import subprocess
+
+    import pytest
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed")
+    source = conversation_management_ui.CONVERSATION_MANAGEMENT_JS
+    start = source.index("function messageTimestamp(")
+    end = source.index("function exportableMessages(", start)
+    program = source[start:end] + """
+const assert = require('node:assert/strict');
+for (const valid of [0,-62135596800000,253402300799999,1797130800000]) {
+  assert.equal(messageTimestamp(valid),valid);
+}
+for (const invalid of [null,undefined,'123',1.5,NaN,Infinity,253402300800000]) {
+  assert.equal(messageTimestamp(invalid),null);
+}
+"""
+    subprocess.run([node, "-e", program], check=True, capture_output=True, timeout=30)

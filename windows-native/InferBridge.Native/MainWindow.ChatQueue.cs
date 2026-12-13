@@ -130,15 +130,15 @@ public sealed partial class MainWindow
             var discard = new Button { Content = "Discard selected draft", IsEnabled = drafts.Length > 0 };
             void UpdateSelection()
             {
-                var selected = (picker.SelectedItem as ComboBoxItem)?.Tag as ParkedChatDraft;
-                bool active = selected is not null && selected.ExpiresUtc > DateTimeOffset.UtcNow;
+                var choice = (picker.SelectedItem as ComboBoxItem)?.Tag as ParkedChatDraft;
+                bool active = choice is not null && choice.ExpiresUtc > DateTimeOffset.UtcNow;
                 dialog.IsPrimaryButtonEnabled = active;
-                dialog.IsSecondaryButtonEnabled = active && !saved.Any(entry => entry.Id == selected!.Id);
-                discard.IsEnabled = selected is not null;
-                preview.Text = selected is null ? "" : "Expires " + selected.ExpiresUtc.ToLocalTime().ToString("g")
-                    + " · " + selected.Turns.Count + " transcript messages\n"
-                    + selected.Prompt[..Math.Min(600, selected.Prompt.Length)]
-                    + (selected.Prompt.Length > 600 ? "…" : "");
+                dialog.IsSecondaryButtonEnabled = active && !saved.Any(entry => entry.Id == choice!.Id);
+                discard.IsEnabled = choice is not null;
+                preview.Text = choice is null ? "" : "Expires " + choice.ExpiresUtc.ToLocalTime().ToString("g")
+                    + " · " + choice.Turns.Count + " transcript messages\n"
+                    + choice.Prompt[..Math.Min(600, choice.Prompt.Length)]
+                    + (choice.Prompt.Length > 600 ? "…" : "");
             }
             picker.SelectionChanged += (_, _) => UpdateSelection();
             UpdateSelection();

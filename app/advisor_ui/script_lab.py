@@ -316,9 +316,13 @@ SCRIPT_LAB = r"""
     }
 
     function previousComparableRow(run, row) {
-        if (!run?.hardware_fingerprint) return null;
+        if (!run?.hardware_fingerprint || !row.success) return null;
+        const at = Date.parse(run.created_at);
+        if (!Number.isFinite(at)) return null;
         for (const historical of benchmarkHistory) {
-            if (historical.run_id === run.run_id || historical.automatic || !methodologyCompatible(run, historical)) continue;
+            const historicalAt = Date.parse(historical.created_at);
+            if (!Number.isFinite(historicalAt) || historicalAt >= at
+                || historical.run_id === run.run_id || historical.automatic || !methodologyCompatible(run, historical)) continue;
             const candidate = (historical.results || []).find(previous => (
                 previous.success
                 && Boolean(previous.synthetic || historical.synthetic || historical.mock) === Boolean(row.synthetic || run.synthetic || run.mock)

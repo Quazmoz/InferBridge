@@ -164,6 +164,11 @@ internal static class ContextEditor
                 : "KV-cache estimate unavailable: model metadata is incomplete.")
             + (trial ? " Trial: above the recommended " + Format(context.Recommended)
                 + " tokens and unverified on this hardware." : "");
+        double? currentKv = EstimateKvGib(context, context.Current, context.KvPrecision);
+        if (kv is double proposed && currentKv is double existing && proposed != existing)
+            message += " Estimated KV-cache change: " + (proposed > existing ? "+" : "−")
+                + Math.Abs(proposed - existing).ToString("0.###", CultureInfo.InvariantCulture)
+                + " GiB versus the current configuration.";
         return new ContextChoice(true, tokens, trial, message, kv);
     }
 

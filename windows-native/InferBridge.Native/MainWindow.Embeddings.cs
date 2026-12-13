@@ -41,7 +41,12 @@ public sealed partial class MainWindow
         {
             EmbeddingPlayground.Validate(texts);
             ModelSlot? slot = await _backend.GetEmbeddingSlotAsync(key, _closing.Token);
-            if (epoch != _embeddingEpoch || key != ApiKeyBox.Password || _closing.IsCancellationRequested) return;
+            if (epoch != _embeddingEpoch || _closing.IsCancellationRequested) return;
+            if (key != ApiKeyBox.Password)
+            {
+                EmbeddingStatus.Text = "API key changed. Run a new check.";
+                return;
+            }
             if (slot?.ModelId is not string model)
             {
                 EmbeddingStatus.Text = "No embedding model loaded. Select Load as embedding model in Model library.";
@@ -52,8 +57,13 @@ public sealed partial class MainWindow
             var result = await _backend.EmbedAsync(model, texts, key, _closing.Token);
             timer.Stop();
             var current = await _backend.GetEmbeddingSlotAsync(key, _closing.Token);
-            if (epoch != _embeddingEpoch || key != ApiKeyBox.Password || _closing.IsCancellationRequested) return;
-            if (current?.ModelId != model || current.Device != slot.Device)
+            if (epoch != _embeddingEpoch || _closing.IsCancellationRequested) return;
+            if (key != ApiKeyBox.Password)
+            {
+                EmbeddingStatus.Text = "API key changed. Run a new check.";
+                return;
+            }
+            if (current is null || current.ModelId != model || current.Device != slot.Device)
             {
                 EmbeddingStatus.Text = "The embedding slot changed. Run a new check.";
                 return;
@@ -70,8 +80,9 @@ public sealed partial class MainWindow
         catch (Exception) when (_closing.IsCancellationRequested) { }
         catch (Exception error)
         {
-            if (epoch == _embeddingEpoch && key == ApiKeyBox.Password)
-                EmbeddingStatus.Text = "Embedding check failed: " + SafeError(error);
+            if (epoch == _embeddingEpoch)
+                EmbeddingStatus.Text = key != ApiKeyBox.Password ? "API key changed. Run a new check."
+                    : "Embedding check failed: " + SafeError(error);
         }
         finally
         {

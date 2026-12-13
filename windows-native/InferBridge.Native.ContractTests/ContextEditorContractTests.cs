@@ -88,6 +88,8 @@ internal static class ContextEditorContractTests
 
         // --- Custom values ----------------------------------------------------------
         var custom = ContextEditor.Validate(unloaded, 20000);
+        Check(custom.Message.Contains("Estimated KV-cache change: +", StringComparison.Ordinal),
+            "context preview omitted the estimated cache increase");
         Check(custom is { Valid: true, Tokens: 20000, Trial: true }, "a valid custom value was refused");
         Check(custom.Message.Contains("19,488 prompt tokens", StringComparison.Ordinal)
             && custom.Message.Contains("Trial", StringComparison.Ordinal)

@@ -435,3 +435,23 @@ def test_native_preparation_progress_and_recovery_match_the_browser():
     assert "_announcedRecoveries.Add" in page
     # The engine's cancellation reason is shown when it declines.
     assert "cancel_reason" in cancel and '"cancel_reason"' in client
+
+
+def test_benchmark_delta_never_interprets_missing_measurements_as_zero():
+    script = ADVISOR_EXTENSION_JS
+    start = script.index("function deltaText(")
+    end = script.index("function comparisonHtml(", start)
+    out = _run_node(
+        script[start:end]
+        + """
+        process.stdout.write(JSON.stringify([
+            deltaText(null, 10, 'RSS', true),
+            deltaText('2', 10, 'RSS', true),
+            deltaText(10, 0, 'RSS', true),
+            deltaText(5, 10, 'RSS', true),
+            deltaText(10, 10, 'RSS', true),
+        ]));
+        """,
+        {},
+    )
+    assert out == ["", "", "", "RSS ↓ 50% better", "RSS essentially unchanged"]

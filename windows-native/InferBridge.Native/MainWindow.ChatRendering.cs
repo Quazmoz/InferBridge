@@ -134,9 +134,9 @@ public sealed partial class MainWindow
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary
             && !_chatBusy && !_closing.IsCancellationRequested && conversation == _currentConversationId
-            && matches.SelectedItem is ComboBoxItem { Tag: ListViewItem item }
-            && ChatHistory.Items.Contains(item))
-            ChatHistory.ScrollIntoView(item);
+            && matches.SelectedItem is ComboBoxItem { Tag: ListViewItem targetItem }
+            && ChatHistory.Items.Contains(targetItem))
+            ChatHistory.ScrollIntoView(targetItem);
     }
 
     private void ChatJumpLatestButton_Click(object sender, RoutedEventArgs args)
