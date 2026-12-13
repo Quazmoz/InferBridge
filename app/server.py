@@ -22,6 +22,7 @@ import struct
 import sys
 import time
 import uuid
+import weakref
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -650,6 +651,28 @@ def create_app(settings: Settings) -> FastAPI:
             )
         return {"object": "list", "data": data, "slots": manager.slot_snapshot()}
 
+    # One public correlation ID for the observed resident embedding engine.
+    # A weak reference avoids retaining an unloaded native pipeline; this is
+    # not a credential or a desktop ownership nonce.
+    embedding_identity: tuple[weakref.ReferenceType, str] | None = None
+
+    def embedding_engine_id(engine: BaseEngine) -> str:
+        nonlocal embedding_identity
+        if embedding_identity is None or embedding_identity[0]() is not engine:
+            embedding_identity = (weakref.ref(engine), uuid.uuid4().hex)
+        return embedding_identity[1]
+
+    def require_embedding_identity(model_id: str, expected: str, engine: BaseEngine | None) -> None:
+        if (
+            engine is None
+            or manager.engines.get(model_id) is not engine
+            or model_slots.resident_for_role(manager, "embedding") != model_id
+            or embedding_engine_id(engine) != expected
+        ):
+            raise HTTPException(
+                status_code=409, detail="Embedding engine changed. Refresh the slot before retrying."
+            )
+
     @app.get("/v1/models/slots", dependencies=auth)
     async def model_slots_status(
         model: str | None = Query(default=None, max_length=128),
@@ -657,6 +680,11 @@ def create_app(settings: Settings) -> FastAPI:
     ):
         """Resident model per role, plus an optional memory preflight for one model."""
         body: dict = {"slots": manager.slot_snapshot()}
+        for row in body["slots"]:
+            if row["role"] == "embedding" and row["status"] == "loaded":
+                engine = manager.engines.get(row["model"])
+                if engine is not None:
+                    row["engine_id"] = embedding_engine_id(engine)
         if model is not None:
             if model not in manager.catalog:
                 raise HTTPException(status_code=404, detail=f"Unknown model '{model}'")
@@ -1592,6 +1620,9 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.post("/v1/embeddings", dependencies=auth, response_model=EmbeddingResponse)
     async def create_embeddings(request: EmbeddingRequest):
+        expected = request.inferbridge_engine_id
+        if expected is not None:
+            require_embedding_identity(request.model, expected, manager.engines.get(request.model))
         engine = _resolve_or_400(manager, request.model)
         if "embedding" not in getattr(engine, "backend", "").lower():
             raise HTTPException(
@@ -1604,25 +1635,32 @@ def create_app(settings: Settings) -> FastAPI:
             raise HTTPException(status_code=400, detail="Input cannot be empty.")
 
         start = time.perf_counter()
-        async with manager._track_generation():
-            async with current_engine_lease(manager, engine) as active_engine:
+        try:
+            async with manager._track_generation():
+                async with current_engine_lease(manager, engine) as active_engine:
+                    # Recheck under the lease: a queued request may have been rebound
+                    # to a replacement with the same model ID and device.
+                    if expected is not None:
+                        require_embedding_identity(request.model, expected, active_engine)
 
-                def embed_and_count():
-                    embeddings = active_engine.embed(inputs)
-                    return embeddings, sum(active_engine.count_tokens(text) for text in inputs)
+                    def embed_and_count():
+                        embeddings = active_engine.embed(inputs)
+                        return embeddings, sum(active_engine.count_tokens(text) for text in inputs)
 
-                try:
-                    worker = asyncio.create_task(asyncio.to_thread(embed_and_count))
-                    result, cancellation = await manager._await_resilient_future(worker)
-                    if cancellation is not None:
-                        raise cancellation
-                    embeddings_list, prompt_tokens = result
-                except Exception as exc:
-                    logger.exception("Embedding generation failed: %s", exc)
-                    raise HTTPException(
-                        status_code=500,
-                        detail="Embedding inference failed; see server logs for the request ID.",
-                    ) from exc
+                    try:
+                        worker = asyncio.create_task(asyncio.to_thread(embed_and_count))
+                        result, cancellation = await manager._await_resilient_future(worker)
+                        if cancellation is not None:
+                            raise cancellation
+                        embeddings_list, prompt_tokens = result
+                    except Exception as exc:
+                        logger.exception("Embedding generation failed: %s", exc)
+                        raise HTTPException(
+                            status_code=500,
+                            detail="Embedding inference failed; see server logs for the request ID.",
+                        ) from exc
+        except model_manager.ModelNotLoaded as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
         latency = time.perf_counter() - start
         manager.record_request(engine.model_id, prompt_tokens, 0, latency)

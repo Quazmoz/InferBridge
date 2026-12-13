@@ -54,14 +54,14 @@ public sealed partial class MainWindow
                 EmbeddingStatus.Text = "API key changed. Run a new check.";
                 return;
             }
-            if (slot?.ModelId is not string model)
+            if (slot?.ModelId is not string model || slot.EngineId is not string engineId)
             {
-                EmbeddingStatus.Text = "No embedding model loaded. Select Load as embedding model in Model library.";
+                EmbeddingStatus.Text = "No verified embedding model loaded. Load an embedding model or update the local engine.";
                 return;
             }
             EmbeddingStatus.Text = "Running local embedding inference…";
             var timer = Stopwatch.StartNew();
-            var result = await _backend.EmbedAsync(model, texts, key, _closing.Token, metadata.SessionNonce);
+            var result = await _backend.EmbedAsync(model, texts, key, _closing.Token, metadata.SessionNonce, engineId);
             timer.Stop();
             var current = await _backend.GetEmbeddingSlotAsync(key, _closing.Token, metadata.SessionNonce);
             if (epoch != _embeddingEpoch || _closing.IsCancellationRequested) return;
@@ -70,7 +70,7 @@ public sealed partial class MainWindow
                 EmbeddingStatus.Text = "API key changed. Run a new check.";
                 return;
             }
-            if (current is null || current.ModelId != model || current.Device != slot.Device)
+            if (current is null || current.ModelId != model || current.Device != slot.Device || current.EngineId != engineId)
             {
                 EmbeddingStatus.Text = "The embedding slot changed. Run a new check.";
                 return;

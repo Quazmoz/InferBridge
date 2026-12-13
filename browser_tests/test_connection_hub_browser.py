@@ -291,7 +291,13 @@ def test_embedding_playground_rejects_restarted_hub_with_same_model(
         lambda route: route.fulfill(
             json={
                 "slots": [
-                    {"role": "embedding", "model": "embed", "status": "loaded", "device": "CPU"}
+                    {
+                        "role": "embedding",
+                        "model": "embed",
+                        "status": "loaded",
+                        "device": "CPU",
+                        "engine_id": "a" * 32,
+                    }
                 ]
             }
         ),
@@ -304,4 +310,11 @@ def test_embedding_playground_rejects_restarted_hub_with_same_model(
     page.locator("#ch-embedding-run").click()
     expect(page.locator("#ch-embedding-message")).to_contain_text("Engine session changed")
     expect(page.locator("#ch-embedding-results li")).to_have_count(0)
-    assert posts == [{"model": "embed", "input": ["one", "two"], "encoding_format": "float"}]
+    assert posts == [
+        {
+            "model": "embed",
+            "input": ["one", "two"],
+            "encoding_format": "float",
+            "inferbridge_engine_id": "a" * 32,
+        }
+    ]

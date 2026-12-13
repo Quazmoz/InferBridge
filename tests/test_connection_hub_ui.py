@@ -246,6 +246,8 @@ def test_embedding_playground_uses_explicit_resident_model_and_bounded_response(
     assert "size > 1048576" in javascript
     assert "vectors[index] !== null" in javascript
     assert "current?.model !== slot.model" in javascript
+    assert "current.engine_id !== slot.engine_id" in javascript
+    assert "inferbridge_engine_id: slot.engine_id" in javascript
     assert "item.textContent = score.toFixed(3)" in javascript
     assert "embeddingController !== controller" in javascript
     assert "controller !== activeController || controller.signal.aborted" in javascript

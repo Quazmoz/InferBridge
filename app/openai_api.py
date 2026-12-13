@@ -530,6 +530,8 @@ class EmbeddingRequest(BaseModel):
     input: str | list[str]
     user: str | None = None
     encoding_format: str | None = Field(default="float", pattern=r"^(float|base64)$")
+    # Optional InferBridge extension; ordinary OpenAI-compatible clients omit it.
+    inferbridge_engine_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
 
     @field_validator("input")
     @classmethod

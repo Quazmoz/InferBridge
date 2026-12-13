@@ -92,19 +92,22 @@ internal sealed partial class BackendClient
         using var document = await GetJsonAsync(origin + "/v1/models/slots", apiKey,
             cancellationToken, TimeSpan.FromSeconds(6));
         return ModelSlot.Parse(document.RootElement)
-            .FirstOrDefault(slot => slot.Role == "embedding" && slot.Resident && slot.Status == "loaded");
+            .FirstOrDefault(slot => slot.Role == "embedding" && slot.Resident && slot.Status == "loaded"
+                && slot.EngineId is not null);
     }
 
     public async Task<EmbeddingOutcome> EmbedAsync(string model, IReadOnlyList<string> texts,
-        string? apiKey, CancellationToken cancellationToken, string expectedSessionNonce)
+        string? apiKey, CancellationToken cancellationToken, string expectedSessionNonce, string engineId)
     {
         EmbeddingPlayground.Validate(texts);
+        if (engineId.Length != 32 || !engineId.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f'))
+            throw new ArgumentException("Invalid embedding engine identity.", nameof(engineId));
         if (string.IsNullOrWhiteSpace(model) || model.Length > 512 || model.Any(char.IsControl))
             throw new ArgumentException("Invalid embedding model.", nameof(model));
         string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken, expectedSessionNonce);
         using var reply = await PostJsonAsync(origin + "/v1/embeddings", JsonSerializer.Serialize(new
         {
-            model, input = texts, encoding_format = "float",
+            model, input = texts, encoding_format = "float", inferbridge_engine_id = engineId,
         }), apiKey, cancellationToken, TimeSpan.FromSeconds(120), MaximumChatBytes);
         var result = EmbeddingPlayground.Parse(reply.RootElement, model, texts.Count);
         await RequireVerifiedOriginAsync(apiKey, cancellationToken, expectedSessionNonce);

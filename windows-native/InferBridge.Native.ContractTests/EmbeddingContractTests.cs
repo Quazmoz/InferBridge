@@ -22,6 +22,7 @@ internal static class EmbeddingContractTests
         const int port = 19480;
         const string owner = "embedding-panel-owner-123456";
         const string key = "embedding-key";
+        const string engineId = "0123456789abcdef0123456789abcdef";
         string metadata = Path.Combine(root, "embedding-instance.json");
         File.WriteAllText(metadata, JsonSerializer.Serialize(new { nonce = owner, port }));
         string nonce = owner;
@@ -37,7 +38,7 @@ internal static class EmbeddingContractTests
                 return Json("""{"detail":"unauthorized"}""", HttpStatusCode.Unauthorized);
             if (path == "/v1/models") return Json("""{"data":[]}""");
             if (path == "/v1/models/slots")
-                return Json("""{"slots":[{"role":"embedding","model":"embed","device":"CPU","status":"loaded"}]}""");
+                return Json("""{"slots":[{"role":"embedding","model":"embed","device":"CPU","status":"loaded","engine_id":"0123456789abcdef0123456789abcdef"}]}""");
             if (path != "/v1/embeddings" || request.Method != HttpMethod.Post)
                 throw new InvalidOperationException("Unexpected embedding route " + path);
             posts++;
@@ -45,7 +46,8 @@ internal static class EmbeddingContractTests
             var body = doc.RootElement;
             if (body.GetProperty("model").GetString() != "embed"
                 || body.GetProperty("encoding_format").GetString() != "float"
-                || body.GetProperty("input").GetArrayLength() != 2)
+                || body.GetProperty("input").GetArrayLength() != 2
+                || body.GetProperty("inferbridge_engine_id").GetString() != engineId)
                 throw new InvalidOperationException("Unexpected embedding request.");
             if (restartAfterPost)
             {
@@ -55,21 +57,21 @@ internal static class EmbeddingContractTests
             return Json("""{"model":"embed","usage":{"prompt_tokens":2},"data":[{"index":0,"embedding":[1,0]},{"index":1,"embedding":[0,1]}]}""");
         }), metadata);
         var slot = await client.GetEmbeddingSlotAsync(key, CancellationToken.None, owner);
-        if (slot is not { ModelId: "embed", Device: "CPU" })
+        if (slot is not { ModelId: "embed", Device: "CPU", EngineId: engineId })
             throw new InvalidOperationException("Resident embedding slot not resolved.");
-        var result = await client.EmbedAsync("embed", ["one", "two"], key, CancellationToken.None, owner);
+        var result = await client.EmbedAsync("embed", ["one", "two"], key, CancellationToken.None, owner, engineId);
         if (posts != 1 || !result.Similarities.SequenceEqual(new double[] { 1, 0 }))
             throw new InvalidOperationException("Embedding HTTP contract failed.");
         restartAfterPost = true;
         try
         {
-            await client.EmbedAsync("embed", ["one", "two"], key, CancellationToken.None, owner);
+            await client.EmbedAsync("embed", ["one", "two"], key, CancellationToken.None, owner, engineId);
             throw new InvalidOperationException("Restarted engine result accepted.");
         }
         catch (IOException) { }
         try
         {
-            await client.EmbedAsync("embed", ["one", "two"], key, CancellationToken.None, owner);
+            await client.EmbedAsync("embed", ["one", "two"], key, CancellationToken.None, owner, engineId);
             throw new InvalidOperationException("Stale session authorized a request.");
         }
         catch (IOException) { }

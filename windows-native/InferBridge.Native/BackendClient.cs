@@ -248,6 +248,7 @@ internal sealed record ModelSlot(string Role, string? ModelId, string? Name, str
 
     /// <summary>Where OpenVINO placed a combined device ("GPU" for AUTO), when reported.</summary>
     public string? ExecutionDevice { get; init; }
+    public string? EngineId { get; init; }
 
     public static string Label(string role) => role switch
     {
@@ -283,7 +284,12 @@ internal sealed record ModelSlot(string Role, string? ModelId, string? Name, str
                 Read(row, "status", 32) ?? "empty",
                 model is not null && row.TryGetProperty("can_unload", out var unload)
                     && unload.ValueKind == JsonValueKind.True,
-                estimate) { ExecutionDevice = ReadExecutionDevice(row, device) });
+                estimate)
+            {
+                ExecutionDevice = ReadExecutionDevice(row, device),
+                EngineId = Read(row, "engine_id", 32) is { Length: 32 } id
+                    && id.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f') ? id : null,
+            });
         }
         return slots;
     }

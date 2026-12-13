@@ -415,7 +415,8 @@ async function getEmbeddingSlot(signal) {
     const body = await embeddingJson(response);
     return (Array.isArray(body?.slots) ? body.slots : []).find(row => row?.role === 'embedding'
         && row.status === 'loaded' && typeof row.model === 'string' && row.model.length > 0
-        && row.model.length <= 512);
+        && row.model.length <= 512 && typeof row.engine_id === 'string'
+        && /^[0-9a-f]{32}$/.test(row.engine_id));
 }
 async function verifyEmbeddingHub(expected, signal) {
     const fresh = await api(META_PATH, {signal});
@@ -450,14 +451,16 @@ async function runEmbedding() {
         const start = performance.now();
         const response = await fetch('/v1/embeddings', {method: 'POST', headers: uiHeaders(true, true),
             signal: controller.signal, redirect: 'error', cache: 'no-store',
-            body: JSON.stringify({model: slot.model, input: texts, encoding_format: 'float'})});
+            body: JSON.stringify({model: slot.model, input: texts, encoding_format: 'float',
+                inferbridge_engine_id: slot.engine_id})});
         const outcome = embeddingOutcome(await embeddingJson(response), slot.model, texts.length);
         const elapsed = Math.round(performance.now() - start);
         const current = await getEmbeddingSlot(controller.signal);
         await verifyEmbeddingHub(instance, controller.signal);
         if (embeddingController !== controller) return;
         if (browserApiKey() !== key) throw new Error('API key changed. Run a new check.');
-        if (current?.model !== slot.model || current.device !== slot.device)
+        if (current?.model !== slot.model || current.device !== slot.device
+            || current.engine_id !== slot.engine_id)
             throw new Error('The embedding slot changed. Run a new check.');
         for (const {index, score} of outcome.ranking) {
             const item = document.createElement('li');

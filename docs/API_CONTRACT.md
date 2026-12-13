@@ -298,3 +298,15 @@ python scripts/validate_api_contract.py --profile full
 ```
 
 The `full` profile covers both external-client request shapes, streaming cancellation, optional embeddings, optional benchmarks, and optional lifecycle exercise. The validator records metadata and assertions only. It does not save prompts or model output.
+
+### Guarded embedding requests (InferBridge extension)
+
+The authenticated `GET /v1/models/slots` response includes an opaque, non-secret
+`engine_id` on the loaded embedding slot. A client may pass this value as
+`inferbridge_engine_id` in `POST /v1/embeddings`. The server returns HTTP 409
+if the resident engine changed, including while waiting for its model lock.
+Refresh the slot and obtain new user intent before retrying. The ID is not an
+API key or desktop ownership credential; normal authentication still applies.
+Ordinary OpenAI-compatible requests that omit this optional field retain their
+existing model routing and response format. The native and browser playgrounds
+require this guard rather than silently falling back on older backends.

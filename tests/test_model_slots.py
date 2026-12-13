@@ -138,6 +138,26 @@ def test_chat_and_embedding_stay_resident_and_route_by_model(client):
     assert [row["role"] for row in split] == ["chat", "embedding", "rerank"]
 
 
+def test_embedding_identity_changes_on_reload_and_refuses_stale_requests(client):
+    _load(client, EMBED)
+    before = _slots(client)["embedding"]["engine_id"]
+    assert before == _slots(client)["embedding"]["engine_id"]
+    payload = {"model": EMBED, "input": "hello", "inferbridge_engine_id": before}
+    assert client.post("/v1/embeddings", json=payload).status_code == 200
+    assert client.post("/v1/models/unload", json={"model": EMBED}).status_code == 200
+    assert client.post("/v1/embeddings", json=payload).status_code == 409
+    _load(client, EMBED)
+    after = _slots(client)["embedding"]["engine_id"]
+    assert before != after
+    assert client.post("/v1/embeddings", json=payload).status_code == 409
+    payload["inferbridge_engine_id"] = after
+    assert client.post("/v1/embeddings", json=payload).status_code == 200
+    payload["inferbridge_engine_id"] = "bad"
+    assert client.post("/v1/embeddings", json=payload).status_code == 422
+    del payload["inferbridge_engine_id"]
+    assert client.post("/v1/embeddings", json=payload).status_code == 200
+
+
 def test_loading_a_new_chat_model_replaces_only_the_chat_slot(client):
     _load_all(client)
     body = _load(client, OTHER_CHAT)

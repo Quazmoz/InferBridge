@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from app.config import Settings
 from app.engine_handoff_safety import (
@@ -312,7 +313,8 @@ def test_embedding_cancellation_keeps_model_busy_until_worker_finishes(tmp_path,
     asyncio.run(scenario())
 
 
-def test_queued_embedding_rebinds_to_replacement_engine(tmp_path):
+@pytest.mark.parametrize("guarded", [False, True])
+def test_queued_embedding_rebinds_to_replacement_engine(tmp_path, guarded):
     async def scenario():
         app = create_app(Settings(force_mock=True, default_model=None, models_dir=tmp_path))
         manager = app.state.manager
@@ -330,14 +332,31 @@ def test_queued_embedding_rebinds_to_replacement_engine(tmp_path):
             for route in app.routes
             if getattr(route, "path", None) == "/v1/embeddings"
         )
-        task = asyncio.create_task(endpoint(EmbeddingRequest(model=old.model_id, input="hello")))
+        slot_endpoint = next(
+            route.endpoint
+            for route in app.routes
+            if getattr(route, "path", None) == "/v1/models/slots"
+        )
+        manager.slot_snapshot = lambda: [
+            {"role": "embedding", "model": old.model_id, "status": "loaded"}
+        ]
+        snapshot = await slot_endpoint(model=None, device=None)
+        expected = snapshot["slots"][0]["engine_id"] if guarded else None
+        request = EmbeddingRequest(model=old.model_id, input="hello", inferbridge_engine_id=expected)
+        task = asyncio.create_task(endpoint(request))
         await asyncio.sleep(0)
         old.close()
         manager.engines[old.model_id] = new
         lock.release()
-        response = await task
-        assert response.data[0].embedding == [2.0]
-        assert response.usage.prompt_tokens == 3
+        if guarded:
+            new.embed = lambda _inputs: pytest.fail("guarded request used a replacement engine")
+            with pytest.raises(HTTPException) as exc:
+                await task
+            assert exc.value.status_code == 409
+        else:
+            response = await task
+            assert response.data[0].embedding == [2.0]
+            assert response.usage.prompt_tokens == 3
 
     asyncio.run(scenario())
 
