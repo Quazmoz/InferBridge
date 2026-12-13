@@ -1069,7 +1069,19 @@ public sealed partial class MainWindow : Window
     {
         // Inventory polling is not an intentional conversation/model change.
         if (_updatingModelPicker) return;
-        ParkCurrentQueuedPrompt();
+        if (SelectedModelId is string nextModel && _conversationModelId is string currentModel
+            && nextModel != currentModel)
+        {
+            if (!CanLeaveChatComposer())
+            {
+                _updatingModelPicker = true;
+                try { ChatModelPicker.SelectedItem = args.RemovedItems.FirstOrDefault(); }
+                finally { _updatingModelPicker = false; }
+                UpdateChatButtons();
+                return;
+            }
+        }
+        else ParkCurrentQueuedPrompt();
         _chatLoadError = null;
         // Any pick is explicit, including the model that was just ejected.
         _ejectedModelId = null;

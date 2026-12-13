@@ -436,13 +436,16 @@ def test_parked_drafts_require_explicit_recovery_and_send() -> None:
     queue = _source("MainWindow.ChatQueue.cs")
     restore = _body(queue, "private async void PendingDraftsButton_Click")
     assert "store.Save(selected, DateTimeOffset.UtcNow)" in restore
-    consume = "store.Remove(saved.Single(entry => entry.Id == selected.Id))"
-    assert restore.index(consume) < restore.index("_currentConversationId = Guid.NewGuid()")
+    assert "store.Remove(saved.Single(entry => entry.Id == selected.Id))" not in restore
+    assert "store.Remove(saved.Single(entry => entry.Id == item.Id))" in restore
+    consume = "_parkedChatDrafts.Remove(selected.Id);"
+    opening = restore.split("else if (result == ContentDialogResult.Primary)", 1)[1]
+    assert opening.index("PromptBox.Text = selected.Prompt;") < opening.index(consume)
+    assert opening.index("ScheduleContextBudget();") < opening.index(consume)
     assert "GenerateReplyAsync" not in restore
     assert "ManageModelAsync" not in restore
-    assert "ParkCurrentQueuedPrompt();" in _source("MainWindow.xaml.cs")
-    assert restore.index("if (_pendingImages.Count > 0)") < restore.index(consume)
-    assert restore.index("if (!string.IsNullOrWhiteSpace(PromptBox.Text))") < restore.index(consume)
+    assert opening.index("if (_pendingImages.Count > 0)") < opening.index(consume)
+    assert opening.index("if (!string.IsNullOrWhiteSpace(PromptBox.Text))") < opening.index(consume)
 
 
 def test_native_can_park_an_unqueued_text_prompt_without_engine_authorization() -> None:
@@ -478,9 +481,22 @@ def test_native_conversation_switches_preserve_unsent_composer():
     restore = _body(window, "private async void SavedChatsPicker_SelectionChanged(")
     assert restore.index("!CanLeaveChatComposer()") < restore.index("_turns.Clear();")
     assert "args.RemovedItems.FirstOrDefault()" in restore
+    selection = _body(window, "private async void ChatModelPicker_SelectionChanged(")
+    assert selection.index("!CanLeaveChatComposer()") < selection.index("_turns.Clear();")
+    assert "ChatModelPicker.SelectedItem = args.RemovedItems.FirstOrDefault();" in selection
     new = _body(window, "private void NewChatButton_Click(")
     assert new.index("!CanLeaveChatComposer()") < new.index("_turns.Clear();")
     imported = _body(
         _source("MainWindow.ChatTools.cs"), "private async void ImportChatJsonButton_Click("
     )
     assert imported.index("!CanLeaveChatComposer()") < imported.index("_turns.Clear();")
+
+
+def test_queued_draft_parking_preserves_composer_on_refusal() -> None:
+    park = _body(_source("MainWindow.ChatQueue.cs"), "private void ParkCurrentQueuedPrompt()")
+    clear = park.index("PromptBox.Text = string.Empty;")
+    assert park.index("queued.ExpiresUtc <= DateTimeOffset.UtcNow") < clear
+    assert park.index("queued.Prompt != PromptBox.Text.Trim()") < clear
+    assert park.index("_parkedChatDrafts.Count >= ParkedChatDraft.MaximumDrafts") < clear
+    assert park.index("_parkedChatDrafts.Add(draft.Id, draft)") < clear
+    assert park.index("catch (Exception error) when (IsHistoryStorageError(error))") < clear

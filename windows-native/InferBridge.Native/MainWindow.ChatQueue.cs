@@ -16,13 +16,29 @@ public sealed partial class MainWindow
     private void ParkCurrentQueuedPrompt()
     {
         if (_queuedChatPrompt is not { } queued) return;
-        var draft = ParkedChatDraft.FromQueue(queued, _turns);
-        if (draft.ExpiresUtc <= DateTimeOffset.UtcNow)
+        if (queued.ExpiresUtc <= DateTimeOffset.UtcNow)
         {
             ClearQueuedChatPrompt("Queued prompt expired. The text remains in the composer.");
             return;
         }
-        _parkedChatDrafts[draft.Id] = draft;
+        if (queued.Prompt != PromptBox.Text.Trim() || _pendingImages.Count > 0)
+        {
+            ClearQueuedChatPrompt("Composer changed. The current draft is kept.");
+            return;
+        }
+        UpdatePendingDraftControls();
+        try
+        {
+            if (_parkedChatDrafts.Count >= ParkedChatDraft.MaximumDrafts)
+                throw new InvalidDataException("Pending drafts are full.");
+            var draft = ParkedChatDraft.FromQueue(queued, _turns);
+            _parkedChatDrafts.Add(draft.Id, draft);
+        }
+        catch (Exception error) when (IsHistoryStorageError(error))
+        {
+            ClearQueuedChatPrompt("Could not park the queued prompt. The current draft is kept.");
+            return;
+        }
         ClearQueuedChatPrompt();
         PromptBox.Text = string.Empty;
         _queueNotice = "Queued text parked. Open Pending drafts to recover it.";
@@ -118,7 +134,7 @@ public sealed partial class MainWindow
                 });
             if (picker.Items.Count > 0) picker.SelectedIndex = 0;
             var panel = new StackPanel { Spacing = 10 };
-            panel.Children.Add(Ui.Text("Parked prompts never run in the background. Opening restores a draft as a new chat; review it and select Send or Queue again. Park or clear any unsent text and remove attached images before opening another draft. Save locally writes readable text, including its transcript and system prompt, to this PC."));
+            panel.Children.Add(Ui.Text("Parked prompts never run in the background. Opening restores a draft as a new chat; review it and select Send or Queue again. Park or clear any unsent text and remove attached images before opening another draft. Save locally writes readable text, including its transcript and system prompt, to this PC. Saved copies stay in Pending drafts until explicitly discarded; expired copies cannot be opened."));
             panel.Children.Add(picker);
             if (drafts.Length == 0)
                 panel.Children.Add(Ui.Text("No pending drafts. Choose a chat model, write a text prompt and select Park prompt, or queue a prompt and switch chats."));
@@ -200,10 +216,9 @@ public sealed partial class MainWindow
                         InfoBarSeverity.Warning);
                     return;
                 }
-                // Consume before restoring; opening never authorizes a generation request.
-                if (saved.Any(entry => entry.Id == selected.Id))
-                    store.Remove(saved.Single(entry => entry.Id == selected.Id));
-                _parkedChatDrafts.Remove(selected.Id);
+                // Keep the saved recovery copy until explicit discard. A failed restore
+                // or process exit must not destroy the only durable copy.
+                // Opening never authorizes a generation request.
                 _currentConversationId = Guid.NewGuid().ToString("N");
                 _conversationModelId = selected.ModelId;
                 _ejectedModelId = null;
@@ -229,6 +244,7 @@ public sealed partial class MainWindow
                 UpdateChatEmptyState();
                 UpdateChatButtons();
                 ScheduleContextBudget();
+                _parkedChatDrafts.Remove(selected.Id);
                 ShowChatInfo("Pending draft opened", option is null
                     ? "Original model unavailable. Install it before sending."
                     : "Review the draft and select Send or Queue. Nothing was sent automatically.",
