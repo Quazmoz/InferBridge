@@ -29,6 +29,15 @@ public sealed partial class MainWindow
         UpdateQueuedChatPromptUi();
     }
 
+    private bool CanLeaveChatComposer()
+    {
+        ParkCurrentQueuedPrompt();
+        if (string.IsNullOrWhiteSpace(PromptBox.Text) && _pendingImages.Count == 0) return true;
+        ShowChatInfo("Current draft kept", "Park or clear the current prompt and remove attached images before switching conversations.",
+            InfoBarSeverity.Warning);
+        return false;
+    }
+
     private bool CanParkUnqueuedDraft => !string.IsNullOrWhiteSpace(PromptBox?.Text)
         && _pendingImages.Count == 0 && SelectedModelId is string modelId
         && (_turns.Count == 0 || modelId == _conversationModelId);

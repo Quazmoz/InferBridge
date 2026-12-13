@@ -250,6 +250,8 @@ def test_embedding_playground_uses_explicit_resident_model_and_bounded_response(
     assert "embeddingController !== controller" in javascript
     assert "controller !== activeController || controller.signal.aborted" in javascript
     assert "Input changed. Run a new embedding check." in javascript
+    assert javascript.count("await verifyEmbeddingHub(instance, controller.signal)") == 2
+    assert "fresh?.hub_instance_id !== expected" in javascript
 
 
 def test_embedding_response_parser_rejects_malformed_vectors():

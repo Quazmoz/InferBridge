@@ -255,3 +255,53 @@ def test_connection_hub_requires_and_sends_existing_browser_api_credential(
     assert seen_authorization == ["Bearer browser-only-secret"]
     expect(page.locator("#ch-value-key")).to_have_text("YOUR_INFERBRIDGE_API_KEY")
     expect(page.locator("#ch-python")).not_to_contain_text("browser-only-secret")
+
+
+def test_embedding_playground_rejects_restarted_hub_with_same_model(
+    page: Page, inferbridge_url: str
+) -> None:
+    page.add_init_script("localStorage.setItem('inferbridge.onboarding.auto-opened.v1', '1')")
+    original = page.request.get(
+        f"{inferbridge_url}/internal/connection-hub", headers={"X-OV-LLM-UI": "1"}
+    )
+    assert original.ok, original.text()
+    metadata = original.json()
+    posts = []
+
+    def hub(route):
+        route.fulfill(json=metadata)
+
+    def embed(route):
+        posts.append(route.request.post_data_json)
+        metadata["hub_instance_id"] = "f" * 32
+        route.fulfill(
+            json={
+                "model": "embed",
+                "usage": {"prompt_tokens": 2},
+                "data": [
+                    {"index": 1, "embedding": [0, 1]},
+                    {"index": 0, "embedding": [1, 0]},
+                ],
+            }
+        )
+
+    page.route("**/internal/connection-hub", hub)
+    page.route(
+        "**/v1/models/slots",
+        lambda route: route.fulfill(
+            json={
+                "slots": [
+                    {"role": "embedding", "model": "embed", "status": "loaded", "device": "CPU"}
+                ]
+            }
+        ),
+    )
+    page.route("**/v1/embeddings", embed)
+    page.goto(inferbridge_url, wait_until="networkidle")
+    page.get_by_label("Toggle settings").click()
+    page.locator("#connection-hub-open").click()
+    page.locator("#ch-embedding-texts").fill("one\ntwo")
+    page.locator("#ch-embedding-run").click()
+    expect(page.locator("#ch-embedding-message")).to_contain_text("Engine session changed")
+    expect(page.locator("#ch-embedding-results li")).to_have_count(0)
+    assert posts == [{"model": "embed", "input": ["one", "two"], "encoding_format": "float"}]

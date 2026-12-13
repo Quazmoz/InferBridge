@@ -171,6 +171,16 @@ def test_connection_metadata_uses_runtime_settings_and_never_returns_secret():
     assert "super-secret-value" not in json.dumps(payload)
 
 
+def test_connection_metadata_has_stable_public_instance_identity():
+    hub, app = service(api_key="secret")
+    other, other_app = service(api_key="secret")
+    identity = hub.metadata(request_for(app)).hub_instance_id
+    assert len(identity) == 32
+    assert int(identity, 16) >= 0
+    assert identity == hub.metadata(request_for(app)).hub_instance_id
+    assert identity != other.metadata(request_for(other_app)).hub_instance_id
+
+
 def test_connection_metadata_reports_generation_token_limits_for_tool_setup():
     hub, app = service()
     models = {item["id"]: item for item in hub.metadata(request_for(app)).model_dump()["models"]}

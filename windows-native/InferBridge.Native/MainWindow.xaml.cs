@@ -916,7 +916,15 @@ public sealed partial class MainWindow : Window
         UpdateSavedChatFlagLabels();
         if (SavedChatsPicker.SelectedItem is not ComboBoxItem { Tag: NativeConversationStore.SavedChat saved })
             return;
-        ParkCurrentQueuedPrompt();
+        if (!CanLeaveChatComposer())
+        {
+            _updatingSavedChats = true;
+            try { SavedChatsPicker.SelectedItem = args.RemovedItems.FirstOrDefault(); }
+            finally { _updatingSavedChats = false; }
+            UpdateSavedChatFlagLabels();
+            UpdateChatButtons();
+            return;
+        }
         _currentConversationId = saved.Id;
         _conversationModelId = saved.ModelId;
         _ejectedModelId = null; // Opening a chat is an explicit model choice.
@@ -2064,8 +2072,7 @@ public sealed partial class MainWindow : Window
 
     private void NewChatButton_Click(object sender, RoutedEventArgs args)
     {
-        if (_chatBusy) return;
-        ParkCurrentQueuedPrompt();
+        if (_chatBusy || !CanLeaveChatComposer()) return;
         _turns.Clear();
         ChatHistory.Items.Clear();
         UpdateChatEmptyState();

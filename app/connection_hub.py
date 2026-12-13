@@ -59,6 +59,7 @@ class ConnectionLanState(BaseModel):
 
 class ConnectionMetadataResponse(BaseModel):
     runtime_state: Literal["available", "shutting_down"]
+    hub_instance_id: str
     base_url: str
     api_root: str = "/v1"
     listen_host: str
@@ -211,6 +212,8 @@ class ConnectionHubService:
         self.manager = manager
         self.transport = transport
         self._test_lock = asyncio.Lock()
+        # Public correlation only; never use the desktop ownership nonce or an API key.
+        self._instance_id = uuid.uuid4().hex
 
     def metadata(self, request: Request) -> ConnectionMetadataResponse:
         port = _port(request, self.settings)
@@ -247,6 +250,7 @@ class ConnectionHubService:
             runtime_state=(
                 "shutting_down" if _shutting_down(self.app, self.manager) else "available"
             ),
+            hub_instance_id=self._instance_id,
             base_url=f"{_origin(request, self.settings)}/v1",
             listen_host=str(getattr(self.settings, "host", "127.0.0.1")),
             port=port,

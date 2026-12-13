@@ -167,6 +167,8 @@ function apiError(body, status) {
 }
 async function api(path, options = {}) {
     const response = await fetch(path, {
+        cache: 'no-store',
+        redirect: 'error',
         ...options,
         headers: {
             ...uiHeaders(Boolean(options.body), path === TEST_PATH),
@@ -402,11 +404,18 @@ function embeddingOutcome(body, model, count) {
         Math.max(-1, Math.min(1, vector.reduce((sum, value, i) => sum + value * vectors[0][i], 0))))};
 }
 async function getEmbeddingSlot(signal) {
-    const response = await fetch('/v1/models/slots', {headers: uiHeaders(false, true), signal});
+    const response = await fetch('/v1/models/slots', {headers: uiHeaders(false, true), signal,
+        cache: 'no-store', redirect: 'error'});
     const body = await embeddingJson(response);
     return (Array.isArray(body?.slots) ? body.slots : []).find(row => row?.role === 'embedding'
         && row.status === 'loaded' && typeof row.model === 'string' && row.model.length > 0
         && row.model.length <= 512);
+}
+async function verifyEmbeddingHub(expected, signal) {
+    const fresh = await api(META_PATH, {signal});
+    if (typeof expected !== 'string' || !/^[0-9a-f]{32}$/.test(expected)
+        || fresh?.hub_instance_id !== expected || fresh.runtime_state !== 'available')
+        throw new Error('Engine session changed or is unavailable. Reopen the Hub before retrying.');
 }
 async function runEmbedding() {
     if (embeddingController || !metadata || modal.classList.contains('hidden')) return;
@@ -420,9 +429,11 @@ async function runEmbedding() {
     embeddingController = controller;
     const timeout = setTimeout(() => controller.abort(), 120000);
     const key = browserApiKey();
+    const instance = metadata.hub_instance_id;
     $('#ch-embedding-run').disabled = true; $('#ch-embedding-texts').disabled = true;
     status.textContent = 'Checking the resident embedding model...';
     try {
+        await verifyEmbeddingHub(instance, controller.signal);
         const slot = await getEmbeddingSlot(controller.signal);
         if (!slot) throw new Error('No embedding model loaded. Select Load as embedding model in Model Library.');
         if (embeddingController !== controller) return;
@@ -430,10 +441,12 @@ async function runEmbedding() {
         status.textContent = 'Running local embedding inference...';
         const start = performance.now();
         const response = await fetch('/v1/embeddings', {method: 'POST', headers: uiHeaders(true, true),
-            signal: controller.signal, body: JSON.stringify({model: slot.model, input: texts, encoding_format: 'float'})});
+            signal: controller.signal, redirect: 'error', cache: 'no-store',
+            body: JSON.stringify({model: slot.model, input: texts, encoding_format: 'float'})});
         const outcome = embeddingOutcome(await embeddingJson(response), slot.model, texts.length);
         const elapsed = Math.round(performance.now() - start);
         const current = await getEmbeddingSlot(controller.signal);
+        await verifyEmbeddingHub(instance, controller.signal);
         if (embeddingController !== controller) return;
         if (browserApiKey() !== key) throw new Error('API key changed. Run a new check.');
         if (current?.model !== slot.model || current.device !== slot.device)

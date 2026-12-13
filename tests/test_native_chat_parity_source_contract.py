@@ -467,3 +467,18 @@ def test_native_transcript_search_uses_rendered_message_identity() -> None:
     assert "ChatHistory.Items.Contains(targetItem)" in renderer
     assert "conversation == _currentConversationId" in renderer
     assert "assistantItem.Tag = reply;" in _source("MainWindow.xaml.cs")
+
+
+def test_native_conversation_switches_preserve_unsent_composer():
+    queue = _source("MainWindow.ChatQueue.cs")
+    guard = _body(queue, "private bool CanLeaveChatComposer()")
+    assert "ParkCurrentQueuedPrompt();" in guard
+    assert "string.IsNullOrWhiteSpace(PromptBox.Text) && _pendingImages.Count == 0" in guard
+    window = _source("MainWindow.xaml.cs")
+    restore = _body(window, "private async void SavedChatsPicker_SelectionChanged(")
+    assert restore.index("!CanLeaveChatComposer()") < restore.index("_turns.Clear();")
+    assert "args.RemovedItems.FirstOrDefault()" in restore
+    new = _body(window, "private void NewChatButton_Click(")
+    assert new.index("!CanLeaveChatComposer()") < new.index("_turns.Clear();")
+    imported = _body(_source("MainWindow.ChatTools.cs"), "private async void ImportChatJsonButton_Click(")
+    assert imported.index("!CanLeaveChatComposer()") < imported.index("_turns.Clear();")
