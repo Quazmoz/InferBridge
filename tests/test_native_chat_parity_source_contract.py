@@ -480,5 +480,7 @@ def test_native_conversation_switches_preserve_unsent_composer():
     assert "args.RemovedItems.FirstOrDefault()" in restore
     new = _body(window, "private void NewChatButton_Click(")
     assert new.index("!CanLeaveChatComposer()") < new.index("_turns.Clear();")
-    imported = _body(_source("MainWindow.ChatTools.cs"), "private async void ImportChatJsonButton_Click(")
+    imported = _body(
+        _source("MainWindow.ChatTools.cs"), "private async void ImportChatJsonButton_Click("
+    )
     assert imported.index("!CanLeaveChatComposer()") < imported.index("_turns.Clear();")
