@@ -230,7 +230,7 @@ modal.innerHTML = `
 
     <section class="ch-section" aria-labelledby="ch-embedding-heading">
       <h4 id="ch-embedding-heading">Embedding playground</h4>
-      <p class="ch-hint">Compare up to eight texts with the resident embedding model. The first line is the reference; cosine similarity ranges from −1 to 1, not a probability. No model is loaded automatically.</p>
+      <p class="ch-hint">Compare up to eight texts with the resident embedding model. The first line is the query; remaining lines are ranked documents. Cosine similarity ranges from −1 to 1, not a probability or reranker score. No model is loaded automatically.</p>
       <div class="ch-rerank-form">
         <label class="ch-field-label" for="ch-embedding-texts">Texts (one per line; first is reference)</label>
         <textarea class="ch-select ch-rerank-docs" id="ch-embedding-texts" rows="4" maxlength="12000">Paris is the capital of France.
@@ -238,7 +238,8 @@ The Eiffel Tower is in Paris.
 Bananas are yellow.</textarea>
         <button type="button" class="ch-btn" id="ch-embedding-run" disabled>Embed and compare</button>
       </div>
-      <ol class="ch-rerank-results" id="ch-embedding-results" aria-label="Cosine similarity by input line"></ol>
+      <ol class="ch-rerank-results" id="ch-embedding-results" aria-label="Documents ranked by cosine similarity to the query"></ol>
+      <div id="ch-embedding-matrix" style="overflow-x:auto" aria-label="Pairwise cosine similarity matrix"></div>
       <div class="ch-message" id="ch-embedding-message" role="status" aria-live="polite"></div>
     </section>
 
@@ -357,6 +358,7 @@ function resetEmbedding() {
     embeddingController?.abort();
     embeddingController = null;
     $('#ch-embedding-results').replaceChildren();
+    $('#ch-embedding-matrix').replaceChildren();
     $('#ch-embedding-message').textContent = '';
     $('#ch-embedding-run').disabled = true;
     $('#ch-embedding-texts').disabled = false;
@@ -400,8 +402,12 @@ function embeddingOutcome(body, model, count) {
         const norm = Math.sqrt(scaled.reduce((sum, value) => sum + value * value, 0));
         vectors[index] = scaled.map(value => value / norm);
     }
-    return {dimensions, tokens: body.usage.prompt_tokens, similarities: vectors.map(vector =>
-        Math.max(-1, Math.min(1, vector.reduce((sum, value, i) => sum + value * vectors[0][i], 0))))};
+    const matrix = vectors.map((vector, row) => vectors.map((other, column) => row === column ? 1 :
+        Math.max(-1, Math.min(1, vector.reduce((sum, value, i) => sum + value * other[i], 0)))));
+    const similarities = matrix[0];
+    const ranking = similarities.map((score, index) => ({index, score})).slice(1)
+        .sort((a, b) => b.score - a.score || a.index - b.index);
+    return {dimensions, tokens: body.usage.prompt_tokens, similarities, matrix, ranking};
 }
 async function getEmbeddingSlot(signal) {
     const response = await fetch('/v1/models/slots', {headers: uiHeaders(false, true), signal,
@@ -422,6 +428,8 @@ async function runEmbedding() {
     const texts = $('#ch-embedding-texts').value.split(/\r?\n|\r/).map(line => line.trim()).filter(Boolean);
     const status = $('#ch-embedding-message'), list = $('#ch-embedding-results');
     list.replaceChildren();
+    const matrixHost = $('#ch-embedding-matrix');
+    matrixHost.replaceChildren();
     if (texts.length < 1 || texts.length > 8 || texts.reduce((sum, text) => sum + text.length, 0) > 12000) {
         status.textContent = 'Enter 1–8 nonempty lines, up to 12,000 characters total.'; return;
     }
@@ -451,11 +459,31 @@ async function runEmbedding() {
         if (browserApiKey() !== key) throw new Error('API key changed. Run a new check.');
         if (current?.model !== slot.model || current.device !== slot.device)
             throw new Error('The embedding slot changed. Run a new check.');
-        outcome.similarities.forEach((score, i) => {
+        for (const {index, score} of outcome.ranking) {
             const item = document.createElement('li');
-            item.textContent = score.toFixed(3) + ' · ' + texts[i];
+            item.textContent = score.toFixed(3) + ' · Line ' + (index + 1) + ' · ' + texts[index];
             list.appendChild(item);
+        }
+        const table = document.createElement('table');
+        const caption = table.createCaption();
+        caption.textContent = 'Pairwise cosine similarity (input line numbers)';
+        const header = table.createTHead().insertRow();
+        const labels = ['Line', ...texts.map((_, i) => String(i + 1))];
+        for (const label of labels) {
+            const cell = document.createElement('th');
+            cell.scope = 'col'; cell.textContent = label; header.appendChild(cell);
+        }
+        const tbody = table.createTBody();
+        outcome.matrix.forEach((scores, i) => {
+            const row = tbody.insertRow();
+            const label = document.createElement('th');
+            label.scope = 'row'; label.textContent = String(i + 1); row.appendChild(label);
+            for (const score of scores) {
+                const cell = row.insertCell();
+                cell.textContent = score.toFixed(3);
+            }
         });
+        matrixHost.appendChild(table);
         status.textContent = slot.model + ' · ' + outcome.dimensions + ' dimensions · ' + outcome.tokens
             + ' input tokens · ' + elapsed + ' ms client round trip.';
     } catch (error) {
@@ -704,6 +732,7 @@ $('#ch-rerank-run').addEventListener('click', () => { void runRerank(); });
 $('#ch-embedding-run').addEventListener('click', () => { void runEmbedding(); });
 $('#ch-embedding-texts').addEventListener('input', () => {
     $('#ch-embedding-results').replaceChildren();
+    $('#ch-embedding-matrix').replaceChildren();
     $('#ch-embedding-message').textContent = 'Input changed. Run a new embedding check.';
 });
 modal.addEventListener('keydown', event => {

@@ -273,7 +273,20 @@ const assert = require('node:assert/strict');
 const valid = {model:'embed',usage:{prompt_tokens:9},data:[
   {index:2,embedding:[-1e300,0]}, {index:0,embedding:[1e-300,0]}, {index:1,embedding:[0,2]}
 ]};
-assert.deepEqual(embeddingOutcome(valid,'embed',3),{dimensions:2,tokens:9,similarities:[1,0,-1]});
+assert.deepEqual(embeddingOutcome(valid,'embed',3),{
+  dimensions:2,tokens:9,similarities:[1,0,-1],
+  matrix:[[1,0,-1],[0,1,0],[-1,0,1]],
+  ranking:[{index:1,score:0},{index:2,score:-1}]
+});
+const tie = structuredClone(valid);
+tie.data[0].embedding = [0,2];
+assert.deepEqual(embeddingOutcome(tie,'embed',3).ranking,[{index:1,score:0},{index:2,score:0}]);
+const reordered = structuredClone(valid);
+reordered.data[1].embedding = [-1,0];
+assert.deepEqual(embeddingOutcome(reordered,'embed',3).ranking,[{index:2,score:1},{index:1,score:0}]);
+const single = {model:'embed',usage:{prompt_tokens:1},data:[{index:0,embedding:[2,3]}]};
+assert.deepEqual(embeddingOutcome(single,'embed',1).matrix,[[1]]);
+assert.deepEqual(embeddingOutcome(single,'embed',1).ranking,[]);
 for (const mutate of [
   x=>x.data[0].index=0, x=>x.model='other', x=>x.data[0].embedding=[0,0],
   x=>x.data[0].embedding=[1], x=>x.data[0].embedding=[Infinity,0],

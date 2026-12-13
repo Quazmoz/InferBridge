@@ -93,6 +93,23 @@ internal static class EmbeddingContractTests
         if (result.Dimensions != 2 || result.Tokens != 9
             || !result.Similarities.SequenceEqual(new double[] { 1, 0, -1 }))
             throw new InvalidOperationException("Embedding response order or cosine incorrect.");
+        if (!result.Matrix[0].SequenceEqual(new double[] { 1, 0, -1 })
+            || !result.Matrix[1].SequenceEqual(new double[] { 0, 1, 0 })
+            || !result.Matrix[2].SequenceEqual(new double[] { -1, 0, 1 })
+            || !result.Ranking.SequenceEqual(new[] { 1, 2 }))
+            throw new InvalidOperationException("Pairwise cosine matrix or ranking incorrect.");
+        var tie = Parse(valid.Replace("[-1e300,0]", "[0,2]"));
+        if (!tie.Ranking.SequenceEqual(new[] { 1, 2 }))
+            throw new InvalidOperationException("Equal scores did not retain input order.");
+        var reordered = Parse(valid.Replace("[1e-300,0]", "[-1,0]"));
+        if (!reordered.Ranking.SequenceEqual(new[] { 2, 1 }))
+            throw new InvalidOperationException("Query ranking did not sort descending.");
+        using (var single = JsonDocument.Parse("""{"model":"embed","usage":{"prompt_tokens":1},"data":[{"index":0,"embedding":[2,3]}]}"""))
+        {
+            var one = EmbeddingPlayground.Parse(single.RootElement, "embed", 1);
+            if (one.Ranking.Count != 0 || one.Matrix.Count != 1 || one.Matrix[0][0] != 1)
+                throw new InvalidOperationException("Single-vector matrix or ranking incorrect.");
+        }
         foreach (string bad in new[] {
             valid.Replace("\"index\":2", "\"index\":0"),
             valid.Replace("\"embed\"", "\"other\""),

@@ -3,7 +3,8 @@ using System.Text.Json;
 
 namespace InferBridge.Native;
 
-internal sealed record EmbeddingOutcome(int Dimensions, int Tokens, IReadOnlyList<double> Similarities);
+internal sealed record EmbeddingOutcome(int Dimensions, int Tokens, IReadOnlyList<double> Similarities,
+    IReadOnlyList<double[]> Matrix, IReadOnlyList<int> Ranking);
 
 internal static class EmbeddingPlayground
 {
@@ -62,9 +63,20 @@ internal static class EmbeddingPlayground
             for (i = 0; i < values.Length; i++) values[i] /= norm;
             vectors[position] = values;
         }
-        var similarities = vectors.Select(vector =>
-            Math.Clamp(vector.Zip(vectors[0], (a, b) => a * b).Sum(), -1, 1)).ToArray();
-        return new EmbeddingOutcome(dimensions, tokenCount, similarities);
+        var matrix = new double[count][];
+        for (int row = 0; row < count; row++)
+        {
+            matrix[row] = new double[count];
+            matrix[row][row] = 1;
+            for (int column = 0; column < row; column++)
+            {
+                double score = Math.Clamp(vectors[row].Zip(vectors[column], (a, b) => a * b).Sum(), -1, 1);
+                matrix[row][column] = matrix[column][row] = score;
+            }
+        }
+        var ranking = Enumerable.Range(1, count - 1).OrderByDescending(i => matrix[0][i])
+            .ThenBy(i => i).ToArray();
+        return new EmbeddingOutcome(dimensions, tokenCount, matrix[0], matrix, ranking);
     }
 
     public static string Describe(int index, double similarity, string text) =>

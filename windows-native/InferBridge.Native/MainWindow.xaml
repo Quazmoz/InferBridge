@@ -366,7 +366,7 @@
                             <StackPanel Spacing="12">
                                 <TextBlock Text="Embedding playground" Style="{StaticResource InferBridgeSectionHeaderStyle}"
                                            AutomationProperties.HeadingLevel="Level2" />
-                                <TextBlock Text="Compare up to eight texts with the resident embedding model. The first line is the reference; cosine similarity ranges from −1 to 1, not a probability. No model is loaded automatically."
+                                <TextBlock Text="Compare up to eight texts with the resident embedding model. The first line is the query; remaining lines are ranked documents. Cosine similarity ranges from −1 to 1, not a probability or reranker score. No model is loaded automatically."
                                            Style="{StaticResource InferBridgeHelpTextStyle}" />
                                 <TextBox x:Name="EmbeddingTextBox" Header="Texts (one per line; first is reference)"
                                          TextChanged="EmbeddingTextBox_TextChanged"

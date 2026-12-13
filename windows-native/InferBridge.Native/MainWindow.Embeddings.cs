@@ -75,11 +75,23 @@ public sealed partial class MainWindow
                 EmbeddingStatus.Text = "The embedding slot changed. Run a new check.";
                 return;
             }
-            for (int i = 0; i < texts.Length; i++)
+            EmbeddingResults.Children.Add(Ui.Text("Query: line 1 · " + texts[0]));
+            if (result.Ranking.Count > 0)
+                EmbeddingResults.Children.Add(Ui.Text("Documents ranked by cosine similarity"));
+            foreach (int i in result.Ranking)
             {
                 var line = Ui.Text(EmbeddingPlayground.Describe(i, result.Similarities[i], texts[i]));
                 line.IsTextSelectionEnabled = true;
                 EmbeddingResults.Children.Add(line);
+            }
+            EmbeddingResults.Children.Add(Ui.Text("Pairwise cosine similarity (input line numbers)"));
+            for (int i = 0; i < result.Matrix.Count; i++)
+            {
+                string scores = string.Join(" · ", result.Matrix[i].Select((score, j) =>
+                    (j + 1) + ": " + score.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)));
+                var row = Ui.Text("Line " + (i + 1) + " → " + scores);
+                row.IsTextSelectionEnabled = true;
+                EmbeddingResults.Children.Add(row);
             }
             EmbeddingStatus.Text = model + " · " + result.Dimensions + " dimensions · "
                 + result.Tokens + " input tokens · " + timer.ElapsedMilliseconds + " ms client round trip.";
