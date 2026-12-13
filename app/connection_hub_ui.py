@@ -444,7 +444,7 @@ async function runEmbedding() {
     try {
         await verifyEmbeddingHub(instance, controller.signal);
         const slot = await getEmbeddingSlot(controller.signal);
-        if (!slot) throw new Error('No embedding model loaded. Select Load as embedding model in Model Library.');
+        if (!slot) throw new Error('No verified embedding model loaded. Load an embedding model or update the local engine.');
         if (embeddingController !== controller) return;
         if (browserApiKey() !== key) throw new Error('API key changed. Run a new check.');
         status.textContent = 'Running local embedding inference...';

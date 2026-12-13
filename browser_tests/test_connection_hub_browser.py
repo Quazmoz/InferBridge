@@ -257,8 +257,9 @@ def test_connection_hub_requires_and_sends_existing_browser_api_credential(
     expect(page.locator("#ch-python")).not_to_contain_text("browser-only-secret")
 
 
-def test_embedding_playground_rejects_restarted_hub_with_same_model(
-    page: Page, inferbridge_url: str
+@pytest.mark.parametrize("change", ["none", "hub", "slot"])
+def test_embedding_playground_validates_identity_and_renders_rankings(
+    page: Page, inferbridge_url: str, change: str
 ) -> None:
     page.add_init_script("localStorage.setItem('inferbridge.onboarding.auto-opened.v1', '1')")
     original = page.request.get(
@@ -267,18 +268,24 @@ def test_embedding_playground_rejects_restarted_hub_with_same_model(
     assert original.ok, original.text()
     metadata = original.json()
     posts = []
+    engine_id = "a" * 32
 
     def hub(route):
         route.fulfill(json=metadata)
 
     def embed(route):
+        nonlocal engine_id
         posts.append(route.request.post_data_json)
-        metadata["hub_instance_id"] = "f" * 32
+        if change == "hub":
+            metadata["hub_instance_id"] = "f" * 32
+        if change == "slot":
+            engine_id = "b" * 32
         route.fulfill(
             json={
                 "model": "embed",
-                "usage": {"prompt_tokens": 2},
+                "usage": {"prompt_tokens": 3},
                 "data": [
+                    {"index": 2, "embedding": [1, 0]},
                     {"index": 1, "embedding": [0, 1]},
                     {"index": 0, "embedding": [1, 0]},
                 ],
@@ -296,7 +303,7 @@ def test_embedding_playground_rejects_restarted_hub_with_same_model(
                         "model": "embed",
                         "status": "loaded",
                         "device": "CPU",
-                        "engine_id": "a" * 32,
+                        "engine_id": engine_id,
                     }
                 ]
             }
@@ -306,14 +313,28 @@ def test_embedding_playground_rejects_restarted_hub_with_same_model(
     page.goto(inferbridge_url, wait_until="networkidle")
     page.get_by_label("Toggle settings").click()
     page.locator("#connection-hub-open").click()
-    page.locator("#ch-embedding-texts").fill("one\ntwo")
+    page.locator("#ch-embedding-texts").fill("one\ntwo\nthree")
     page.locator("#ch-embedding-run").click()
-    expect(page.locator("#ch-embedding-message")).to_contain_text("Engine session changed")
-    expect(page.locator("#ch-embedding-results li")).to_have_count(0)
+    if change == "none":
+        expect(page.locator("#ch-embedding-message")).to_contain_text("2 dimensions")
+        expect(page.locator("#ch-embedding-results li")).to_have_text(
+            ["1.000 · Line 3 · three", "0.000 · Line 2 · two"]
+        )
+        expect(page.locator("#ch-embedding-matrix tbody tr")).to_have_count(3)
+        expect(page.locator("#ch-embedding-matrix tbody tr").nth(2).locator("td")).to_have_text(
+            ["1.000", "0.000", "1.000"]
+        )
+        page.locator("#ch-embedding-texts").fill("changed")
+        expect(page.locator("#ch-embedding-matrix table")).to_have_count(0)
+    else:
+        message = "Engine session changed" if change == "hub" else "The embedding slot changed"
+        expect(page.locator("#ch-embedding-message")).to_contain_text(message)
+        expect(page.locator("#ch-embedding-results li")).to_have_count(0)
+        expect(page.locator("#ch-embedding-matrix table")).to_have_count(0)
     assert posts == [
         {
             "model": "embed",
-            "input": ["one", "two"],
+            "input": ["one", "two", "three"],
             "encoding_format": "float",
             "inferbridge_engine_id": "a" * 32,
         }

@@ -342,7 +342,9 @@ def test_queued_embedding_rebinds_to_replacement_engine(tmp_path, guarded):
         ]
         snapshot = await slot_endpoint(model=None, device=None)
         expected = snapshot["slots"][0]["engine_id"] if guarded else None
-        request = EmbeddingRequest(model=old.model_id, input="hello", inferbridge_engine_id=expected)
+        request = EmbeddingRequest(
+            model=old.model_id, input="hello", inferbridge_engine_id=expected
+        )
         task = asyncio.create_task(endpoint(request))
         await asyncio.sleep(0)
         old.close()

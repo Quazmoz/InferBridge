@@ -670,7 +670,8 @@ def create_app(settings: Settings) -> FastAPI:
             or embedding_engine_id(engine) != expected
         ):
             raise HTTPException(
-                status_code=409, detail="Embedding engine changed. Refresh the slot before retrying."
+                status_code=409,
+                detail="Embedding engine changed. Refresh the slot before retrying.",
             )
 
     @app.get("/v1/models/slots", dependencies=auth)
