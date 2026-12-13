@@ -483,6 +483,8 @@ def test_native_conversation_switches_preserve_unsent_composer():
     assert "args.RemovedItems.FirstOrDefault()" in restore
     selection = _body(window, "private async void ChatModelPicker_SelectionChanged(")
     assert selection.index("!CanLeaveChatComposer()") < selection.index("_turns.Clear();")
+    assert "args.RemovedItems.FirstOrDefault() as ComboBoxItem" in selection
+    assert "?? _ejectedModelId;" in selection
     assert "ChatModelPicker.SelectedItem = args.RemovedItems.FirstOrDefault();" in selection
     new = _body(window, "private void NewChatButton_Click(")
     assert new.index("!CanLeaveChatComposer()") < new.index("_turns.Clear();")
@@ -500,3 +502,19 @@ def test_queued_draft_parking_preserves_composer_on_refusal() -> None:
     assert park.index("_parkedChatDrafts.Count >= ParkedChatDraft.MaximumDrafts") < clear
     assert park.index("_parkedChatDrafts.Add(draft.Id, draft)") < clear
     assert park.index("catch (Exception error) when (IsHistoryStorageError(error))") < clear
+
+
+def test_native_attachment_commit_is_bound_to_the_original_composer() -> None:
+    tools = _source("MainWindow.ChatTools.cs")
+    attach = _body(tools, "private async void AttachImagesButton_Click(")
+    assert "_attachingImages || _chatBusy" in attach
+    assert "_currentConversationId == conversationId && SelectedModelId == modelId" in attach
+    assert "_verifiedChatSessionNonce == session && ApiKeyBox.Password == apiKey" in attach
+    assert "_turns.SequenceEqual(turns) && _pendingImages.SequenceEqual(images)" in attach
+    assert "if (!TargetCurrent()) return;" in attach
+    commit = attach.index("_pendingImages.AddRange(accepted);")
+    assert attach.rindex("if (!TargetCurrent()) return;", 0, commit) > attach.index(
+        "await ReadBoundedFileAsync("
+    )
+    assert "_pendingImages.Add(image)" not in attach
+    assert "_attachingImages = false;" in attach.split("finally", 1)[1]

@@ -37,6 +37,8 @@ internal static class NativeConversationContractTests
         Check(restoredDraft.Prompt == draft.Prompt && restoredDraft.Generation == draft.Generation
             && restoredDraft.SystemPrompt == draft.SystemPrompt && restoredDraft.Turns.Count == 0,
             "pending draft did not survive reopening its store");
+        Check(new ParkedDraftStore(pendingPath).Read().Single().Id == restoredDraft.Id,
+            "reading a recovery copy must never consume it");
         Check(!File.ReadAllText(pendingPath).Contains("never-persist-session", StringComparison.Ordinal),
             "pending draft persisted send authorization");
         pendingStore.Save(draft with { Prompt = "edited" }, draftNow);
@@ -48,7 +50,18 @@ internal static class NativeConversationContractTests
             "stale saved draft removed a newer revision");
         pendingStore.Remove(pendingStore.Read().Single());
         Check(new ParkedDraftStore(pendingPath).Read().Count == 0,
-            "consumed draft reappeared after restart");
+            "discarded draft reappeared after restart");
+        for (int i = 0; i < ParkedChatDraft.MaximumDrafts; i++)
+            pendingStore.Save(draft with { Id = Guid.NewGuid().ToString("N"), Prompt = "saved " + i }, draftNow);
+        byte[] fullDraftFile = File.ReadAllBytes(pendingPath);
+        Expect<InvalidDataException>(() => pendingStore.Save(draft, draftNow),
+            "full pending storage silently evicted an active recovery copy");
+        Check(File.ReadAllBytes(pendingPath).SequenceEqual(fullDraftFile),
+            "failed pending save modified the only durable copies");
+        var later = draftNow.AddHours(2);
+        pendingStore.Save(draft with { ExpiresUtc = later.AddHours(1) }, later);
+        Check(pendingStore.Read().Single().Id == draft.Id,
+            "expired recovery copies were not reclaimed on a later save");
         File.WriteAllText(pendingPath, "{broken");
         Expect<JsonException>(() => pendingStore.Save(draft, draftNow),
             "corrupt pending file silently overwritten");

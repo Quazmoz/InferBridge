@@ -1069,8 +1069,10 @@ public sealed partial class MainWindow : Window
     {
         // Inventory polling is not an intentional conversation/model change.
         if (_updatingModelPicker) return;
-        if (SelectedModelId is string nextModel && _conversationModelId is string currentModel
-            && nextModel != currentModel)
+        string? currentModel = _conversationModelId
+            ?? ((args.RemovedItems.FirstOrDefault() as ComboBoxItem)?.Tag as string)
+            ?? _ejectedModelId;
+        if (SelectedModelId is string nextModel && currentModel is not null && nextModel != currentModel)
         {
             if (!CanLeaveChatComposer())
             {

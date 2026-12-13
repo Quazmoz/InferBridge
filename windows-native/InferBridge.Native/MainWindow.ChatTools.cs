@@ -12,6 +12,7 @@ namespace InferBridge.Native;
 public sealed partial class MainWindow
 {
     private readonly List<ChatImage> _pendingImages = new();
+    private bool _attachingImages;
     private string? _systemPrompt;
 
     private ChatRequestContext CurrentChatContext() =>
@@ -32,7 +33,7 @@ public sealed partial class MainWindow
                 + (bytes / 1024.0 / 1024.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)
                 + " MiB. Sent with your next message.";
         bool idle = !_chatBusy && !_quitting && !_closing.IsCancellationRequested;
-        AttachImagesButton.IsEnabled = idle && SelectedChatModel?.Status == "loaded"
+        AttachImagesButton.IsEnabled = idle && !_attachingImages && SelectedChatModel?.Status == "loaded"
             && _pendingImages.Count < ChatImage.MaximumImages;
         ClearImagesButton.IsEnabled = idle && _pendingImages.Count > 0;
         ExportChatMarkdownButton.IsEnabled = idle && _turns.Count > 0;
@@ -62,12 +63,31 @@ public sealed partial class MainWindow
     private async void AttachImagesButton_Click(object sender, RoutedEventArgs args)
     {
         string? modelId = SelectedModelId;
-        if (_chatBusy || _quitting || modelId is null || _closing.IsCancellationRequested) return;
+        if (_attachingImages || _chatBusy || _quitting || modelId is null
+            || _closing.IsCancellationRequested) return;
+        string conversationId = _currentConversationId;
+        string? session = _verifiedChatSessionNonce;
+        string apiKey = ApiKeyBox.Password;
+        var turns = _turns.ToArray();
+        var images = _pendingImages.ToArray();
+        bool TargetCurrent() => !_chatBusy && !_quitting && !_closing.IsCancellationRequested
+            && _currentConversationId == conversationId && SelectedModelId == modelId
+            && _verifiedChatSessionNonce == session && ApiKeyBox.Password == apiKey
+            && _turns.SequenceEqual(turns) && _pendingImages.SequenceEqual(images);
+
+        _attachingImages = true;
         AttachImagesButton.IsEnabled = false;
         try
         {
+            if (_queuedChatPrompt is not null)
+            {
+                ClearQueuedChatPrompt("Image selection opened; the queued prompt was not sent.");
+                UpdateChatButtons();
+            }
             // Same gate as the web client; the send path checks again before upload.
-            if (!await _backend.GetModelSupportsVisionAsync(modelId, ApiKeyBox.Password, _closing.Token))
+            bool supportsVision = await _backend.GetModelSupportsVisionAsync(modelId, apiKey, _closing.Token);
+            if (!TargetCurrent()) return;
+            if (!supportsVision)
             {
                 ShowChatInfo("Images unavailable",
                     "The engine does not report this model as vision-capable. Choose a vision-language model.",
@@ -79,11 +99,13 @@ public sealed partial class MainWindow
             foreach (string extension in new[] { ".jpg", ".jpeg", ".png", ".webp" })
                 picker.FileTypeFilter.Add(extension);
             var files = await picker.PickMultipleFilesAsync();
-            if (files is null || files.Count == 0 || SelectedModelId != modelId) return;
+            if (files is null || files.Count == 0 || !TargetCurrent()) return;
             var rejected = new List<string>();
+            var accepted = new List<ChatImage>();
             foreach (StorageFile file in files)
             {
-                if (_pendingImages.Count >= ChatImage.MaximumImages)
+                if (!TargetCurrent()) return;
+                if (images.Length + accepted.Count >= ChatImage.MaximumImages)
                 {
                     rejected.Add(file.Name + " (limit of 4 images)");
                     continue;
@@ -91,20 +113,23 @@ public sealed partial class MainWindow
                 try
                 {
                     var image = ChatImage.FromBytes(await ReadBoundedFileAsync(file, ChatImage.MaximumBytes));
-                    var next = new ChatRequestContext(null, _pendingImages.Append(image).ToArray());
+                    if (!TargetCurrent()) return;
+                    var next = new ChatRequestContext(null, images.Concat(accepted).Append(image).ToArray());
                     next.Validate();
-                    _pendingImages.Add(image);
-                    if (_queuedChatPrompt is not null)
-                    {
-                        ClearQueuedChatPrompt("Image attached; the queued prompt was not sent.");
-                        UpdateChatButtons();
-                    }
+                    accepted.Add(image);
                 }
                 catch (Exception error) when (error is ArgumentException or IOException
                     or UnauthorizedAccessException)
                 {
                     rejected.Add(file.Name + " (" + error.Message + ")");
                 }
+            }
+            if (!TargetCurrent()) return;
+            _pendingImages.AddRange(accepted);
+            if (accepted.Count > 0 && _queuedChatPrompt is not null)
+            {
+                ClearQueuedChatPrompt("Image attached; the queued prompt was not sent.");
+                UpdateChatButtons();
             }
             if (rejected.Count > 0)
                 ShowChatInfo("Some images were not attached", string.Join("; ", rejected.Take(4)),
@@ -116,6 +141,7 @@ public sealed partial class MainWindow
         }
         finally
         {
+            _attachingImages = false;
             if (!_closing.IsCancellationRequested) UpdateAttachmentSummary();
         }
     }

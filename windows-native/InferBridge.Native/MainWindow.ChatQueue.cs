@@ -134,7 +134,7 @@ public sealed partial class MainWindow
                 });
             if (picker.Items.Count > 0) picker.SelectedIndex = 0;
             var panel = new StackPanel { Spacing = 10 };
-            panel.Children.Add(Ui.Text("Parked prompts never run in the background. Opening restores a draft as a new chat; review it and select Send or Queue again. Park or clear any unsent text and remove attached images before opening another draft. Save locally writes readable text, including its transcript and system prompt, to this PC. Saved copies stay in Pending drafts until explicitly discarded; expired copies cannot be opened."));
+            panel.Children.Add(Ui.Text("Parked prompts never run in the background. Opening restores a draft as a new chat; review it and select Send or Queue again. Park or clear any unsent text and remove attached images before opening another draft. Save locally writes readable text, including its transcript and system prompt, to this PC. Saved copies stay in Pending drafts until discarded or expired and reclaimed by a later save; expired copies cannot be opened."));
             panel.Children.Add(picker);
             if (drafts.Length == 0)
                 panel.Children.Add(Ui.Text("No pending drafts. Choose a chat model, write a text prompt and select Park prompt, or queue a prompt and switch chats."));
