@@ -1,0 +1,98 @@
+using System.Globalization;
+using System.Text.Json;
+
+namespace InferBridge.Native;
+
+internal sealed record EmbeddingOutcome(int Dimensions, int Tokens, IReadOnlyList<double> Similarities);
+
+internal static class EmbeddingPlayground
+{
+    public const int MaximumTexts = 8;
+    public const int MaximumChars = 12000;
+    public const int MaximumDimensions = 4096;
+
+    public static string[] SplitTexts(string text) =>
+        text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
+
+    public static void Validate(IReadOnlyList<string> texts)
+    {
+        if (texts.Count is < 1 or > MaximumTexts
+            || texts.Any(string.IsNullOrWhiteSpace)
+            || texts.Sum(text => (long)text.Length) > MaximumChars)
+            throw new ArgumentException("Enter 1–8 nonempty lines, up to 12,000 characters total.");
+    }
+
+    public static EmbeddingOutcome Parse(JsonElement root, string model, int count)
+    {
+        if (count is < 1 or > MaximumTexts || root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("model", out var name) || name.ValueKind != JsonValueKind.String
+            || name.GetString() != model || !root.TryGetProperty("data", out var rows)
+            || rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() != count
+            || !root.TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object
+            || !usage.TryGetProperty("prompt_tokens", out var tokens) || tokens.ValueKind != JsonValueKind.Number
+            || !tokens.TryGetInt32(out int tokenCount) || tokenCount < 0)
+            throw new JsonException("Invalid embedding response.");
+
+        var vectors = new double[count][];
+        int dimensions = 0;
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("index", out var index)
+                || index.ValueKind != JsonValueKind.Number || !index.TryGetInt32(out int position)
+                || position < 0 || position >= count || vectors[position] is not null
+                || !row.TryGetProperty("embedding", out var vector) || vector.ValueKind != JsonValueKind.Array
+                || vector.GetArrayLength() is < 1 or > MaximumDimensions
+                || (dimensions != 0 && vector.GetArrayLength() != dimensions))
+                throw new JsonException("Invalid embedding vector or index.");
+            dimensions = vector.GetArrayLength();
+            var values = new double[dimensions];
+            int i = 0;
+            foreach (var value in vector.EnumerateArray())
+            {
+                if (value.ValueKind != JsonValueKind.Number || !value.TryGetDouble(out double number)
+                    || !double.IsFinite(number))
+                    throw new JsonException("Invalid embedding coordinate.");
+                values[i++] = number;
+            }
+            double scale = values.Max(value => Math.Abs(value));
+            if (scale == 0) throw new JsonException("A zero vector has no cosine similarity.");
+            for (i = 0; i < values.Length; i++) values[i] /= scale;
+            double norm = Math.Sqrt(values.Sum(value => value * value));
+            for (i = 0; i < values.Length; i++) values[i] /= norm;
+            vectors[position] = values;
+        }
+        var similarities = vectors.Select(vector =>
+            Math.Clamp(vector.Zip(vectors[0], (a, b) => a * b).Sum(), -1, 1)).ToArray();
+        return new EmbeddingOutcome(dimensions, tokenCount, similarities);
+    }
+
+    public static string Describe(int index, double similarity, string text) =>
+        (index + 1) + ". " + similarity.ToString("0.000", CultureInfo.InvariantCulture) + " · " + text;
+}
+
+internal sealed partial class BackendClient
+{
+    public async Task<ModelSlot?> GetEmbeddingSlotAsync(string? apiKey, CancellationToken cancellationToken)
+    {
+        string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken);
+        using var document = await GetJsonAsync(origin + "/v1/models/slots", apiKey,
+            cancellationToken, TimeSpan.FromSeconds(6));
+        return ModelSlot.Parse(document.RootElement)
+            .FirstOrDefault(slot => slot.Role == "embedding" && slot.Resident && slot.Status == "loaded");
+    }
+
+    public async Task<EmbeddingOutcome> EmbedAsync(string model, IReadOnlyList<string> texts,
+        string? apiKey, CancellationToken cancellationToken)
+    {
+        EmbeddingPlayground.Validate(texts);
+        if (string.IsNullOrWhiteSpace(model) || model.Length > 512 || model.Any(char.IsControl))
+            throw new ArgumentException("Invalid embedding model.", nameof(model));
+        string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken);
+        using var reply = await PostJsonAsync(origin + "/v1/embeddings", JsonSerializer.Serialize(new
+        {
+            model, input = texts, encoding_format = "float",
+        }), apiKey, cancellationToken, TimeSpan.FromSeconds(120), MaximumChatBytes);
+        return EmbeddingPlayground.Parse(reply.RootElement, model, texts.Count);
+    }
+}

@@ -29,6 +29,7 @@ public sealed partial class MainWindow
         HubTestResults.Items.Clear();
         HubTestSummary.Text = "No self-test run for this engine session.";
         InvalidateRerankPanel();
+        InvalidateEmbeddingPanel();
         UpdateHubButtons();
         RenderToolCards();
     }
@@ -48,6 +49,7 @@ public sealed partial class MainWindow
             && (_hubMetadata.UsableModels.Count < 2 || SelectedHubModelId is not null);
         UpdateToolButtons();
         UpdateRerankButtons();
+        UpdateEmbeddingButtons();
     }
 
     private async Task RefreshConnectionHubAsync()
@@ -58,6 +60,7 @@ public sealed partial class MainWindow
         UpdateHubButtons();
         HubInfo.Severity = InfoBarSeverity.Informational;
         HubInfo.Message = "Verifying the running engine and reading connection details…";
+        InvalidateEmbeddingPanel();
         bool refreshRerank = false;
         try
         {

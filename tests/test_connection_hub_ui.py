@@ -235,3 +235,16 @@ def test_tool_setup_cards_are_accessible_and_reuse_the_self_test():
     assert "${POSIX ? 'curl' : 'curl.exe'}" in javascript
     assert "setup.snippets(client.id, v, POSIX)" in javascript
     assert connection_hub_ui.EXTENSION.javascript.startswith(connection_hub_ui.TOOL_SETUP_JS)
+
+
+def test_embedding_playground_uses_explicit_resident_model_and_bounded_response():
+    javascript = connection_hub_ui.CONNECTION_HUB_JS
+    assert 'id="ch-embedding-texts"' in javascript
+    assert "fetch('/v1/embeddings'" in javascript
+    assert "row?.role === 'embedding'" in javascript
+    assert "encoding_format: 'float'" in javascript
+    assert "size > 1048576" in javascript
+    assert "vectors[index] !== null" in javascript
+    assert "current?.model !== slot.model" in javascript
+    assert "item.textContent = score.toFixed(3)" in javascript
+    assert "embeddingController !== controller" in javascript

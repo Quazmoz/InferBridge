@@ -226,6 +226,20 @@ modal.innerHTML = `
       <div class="ch-tools" id="ch-tools" role="list" aria-label="Tool setup cards"></div>
     </section>
 
+    <section class="ch-section" aria-labelledby="ch-embedding-heading">
+      <h4 id="ch-embedding-heading">Embedding playground</h4>
+      <p class="ch-hint">Compare up to eight texts with the resident embedding model. The first line is the reference; cosine similarity ranges from −1 to 1, not a probability. No model is loaded automatically.</p>
+      <div class="ch-rerank-form">
+        <label class="ch-field-label" for="ch-embedding-texts">Texts (one per line; first is reference)</label>
+        <textarea class="ch-select ch-rerank-docs" id="ch-embedding-texts" rows="4" maxlength="12000">Paris is the capital of France.
+The Eiffel Tower is in Paris.
+Bananas are yellow.</textarea>
+        <button type="button" class="ch-btn" id="ch-embedding-run">Embed and compare</button>
+      </div>
+      <ol class="ch-rerank-results" id="ch-embedding-results" aria-label="Cosine similarity by input line"></ol>
+      <div class="ch-message" id="ch-embedding-message" role="status" aria-live="polite"></div>
+    </section>
+
     <section class="ch-section" aria-labelledby="ch-rerank-heading">
       <h4 id="ch-rerank-heading">Rerank for RAG</h4>
       <p class="ch-hint" id="ch-rerank-hint">POST /v1/rerank (Cohere/Jina compatible) scores documents against a query with the loaded reranker. Use it as the external reranker in Open WebUI, LlamaIndex or Dify.</p>
@@ -335,6 +349,110 @@ function curlSnippet() {
     const base = metadata?.base_url || 'http://127.0.0.1:8000/v1';
     const auth = metadata?.authentication?.required ? ' -H "Authorization: Bearer YOUR_INFERBRIDGE_API_KEY"' : '';
     return `${POSIX ? 'curl' : 'curl.exe'} "${base}/models"${auth}`;
+}
+let embeddingController = null;
+function resetEmbedding() {
+    embeddingController?.abort();
+    embeddingController = null;
+    $('#ch-embedding-results').replaceChildren();
+    $('#ch-embedding-message').textContent = '';
+    $('#ch-embedding-run').disabled = false;
+    $('#ch-embedding-texts').disabled = false;
+}
+async function embeddingJson(response) {
+    if (!response.ok) throw new Error('Embedding API request failed (HTTP ' + response.status + ').');
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error('Missing embedding response.');
+    const decoder = new TextDecoder('utf-8', {fatal: true});
+    let size = 0, text = '';
+    try {
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            size += value.byteLength;
+            if (size > 1048576) throw new Error('Embedding response too large.');
+            text += decoder.decode(value, {stream: true});
+        }
+        return JSON.parse(text + decoder.decode());
+    } finally {
+        await reader.cancel();
+    }
+}
+function embeddingOutcome(body, model, count) {
+    if (body?.model !== model || !Array.isArray(body.data) || body.data.length !== count
+        || !Number.isSafeInteger(body.usage?.prompt_tokens) || body.usage.prompt_tokens < 0)
+        throw new Error('Invalid embedding response.');
+    const vectors = Array(count).fill(null);
+    let dimensions = 0;
+    for (const row of body.data) {
+        const vector = row?.embedding, index = row?.index;
+        if (!Number.isInteger(index) || index < 0 || index >= count || vectors[index] !== null
+            || !Array.isArray(vector) || vector.length < 1 || vector.length > 4096
+            || (dimensions && vector.length !== dimensions) || !vector.every(Number.isFinite))
+            throw new Error('Invalid embedding vector or index.');
+        dimensions = vector.length;
+        const scale = Math.max(...vector.map(Math.abs));
+        if (!scale) throw new Error('A zero vector has no cosine similarity.');
+        const scaled = vector.map(value => value / scale);
+        const norm = Math.sqrt(scaled.reduce((sum, value) => sum + value * value, 0));
+        vectors[index] = scaled.map(value => value / norm);
+    }
+    return {dimensions, tokens: body.usage.prompt_tokens, similarities: vectors.map(vector =>
+        Math.max(-1, Math.min(1, vector.reduce((sum, value, i) => sum + value * vectors[0][i], 0))))};
+}
+async function getEmbeddingSlot(signal) {
+    const response = await fetch('/v1/models/slots', {headers: uiHeaders(false, true), signal});
+    const body = await embeddingJson(response);
+    return (Array.isArray(body?.slots) ? body.slots : []).find(row => row?.role === 'embedding'
+        && row.status === 'loaded' && typeof row.model === 'string' && row.model.length > 0
+        && row.model.length <= 512);
+}
+async function runEmbedding() {
+    if (embeddingController || !metadata) return;
+    const texts = $('#ch-embedding-texts').value.split(/\r?\n|\r/).map(line => line.trim()).filter(Boolean);
+    const status = $('#ch-embedding-message'), list = $('#ch-embedding-results');
+    list.replaceChildren();
+    if (texts.length < 1 || texts.length > 8 || texts.reduce((sum, text) => sum + text.length, 0) > 12000) {
+        status.textContent = 'Enter 1–8 nonempty lines, up to 12,000 characters total.'; return;
+    }
+    const controller = new AbortController();
+    embeddingController = controller;
+    const timeout = setTimeout(() => controller.abort(), 120000);
+    const key = browserApiKey();
+    $('#ch-embedding-run').disabled = true; $('#ch-embedding-texts').disabled = true;
+    status.textContent = 'Checking the resident embedding model...';
+    try {
+        const slot = await getEmbeddingSlot(controller.signal);
+        if (!slot) throw new Error('No embedding model loaded. Select Load as embedding model in Model Library.');
+        if (embeddingController !== controller || browserApiKey() !== key) return;
+        status.textContent = 'Running local embedding inference...';
+        const start = performance.now();
+        const response = await fetch('/v1/embeddings', {method: 'POST', headers: uiHeaders(true, true),
+            signal: controller.signal, body: JSON.stringify({model: slot.model, input: texts, encoding_format: 'float'})});
+        const outcome = embeddingOutcome(await embeddingJson(response), slot.model, texts.length);
+        const elapsed = Math.round(performance.now() - start);
+        const current = await getEmbeddingSlot(controller.signal);
+        if (embeddingController !== controller || browserApiKey() !== key) return;
+        if (current?.model !== slot.model || current.device !== slot.device)
+            throw new Error('The embedding slot changed. Run a new check.');
+        outcome.similarities.forEach((score, i) => {
+            const item = document.createElement('li');
+            item.textContent = score.toFixed(3) + ' · ' + texts[i];
+            list.appendChild(item);
+        });
+        status.textContent = slot.model + ' · ' + outcome.dimensions + ' dimensions · ' + outcome.tokens
+            + ' input tokens · ' + elapsed + ' ms client round trip.';
+    } catch (error) {
+        if (embeddingController === controller)
+            status.textContent = controller.signal.aborted ? 'Embedding check timed out; completion is unknown.'
+                : (error instanceof Error ? error.message : 'Embedding check failed.');
+    } finally {
+        clearTimeout(timeout);
+        if (embeddingController === controller) {
+            embeddingController = null;
+            $('#ch-embedding-run').disabled = false; $('#ch-embedding-texts').disabled = false;
+        }
+    }
 }
 let rerankModel = '';
 function rerankSnippet() {
@@ -497,6 +615,7 @@ function renderMetadata() {
     renderModelOptions();
 }
 async function loadMetadata(preserveMessage = false) {
+    resetEmbedding();
     activeController?.abort();
     activeController = new AbortController();
     if (!preserveMessage) setMessage();
@@ -541,6 +660,7 @@ async function openHub(source) {
     await loadMetadata();
 }
 function closeHub() {
+    resetEmbedding();
     modal.classList.add('hidden'); modal.setAttribute('aria-hidden','true');
     activeController?.abort();
     document.getElementById('app')?.removeAttribute('inert');
@@ -560,6 +680,7 @@ modal.addEventListener('click', event => {
 });
 modal.addEventListener('click', event => { const button = event.target.closest('[data-copy-target]'); if (button) { const kind = button.dataset.copyTarget; const labels = {base:'Base URL',key:'API key placeholder',model:'Model ID',python:'Python example',curl:'curl example',rerank:'Rerank curl example'}; void copy(kind, labels[kind] || 'Value'); return; } if (event.target === modal) closeHub(); });
 $('#ch-rerank-run').addEventListener('click', () => { void runRerank(); });
+$('#ch-embedding-run').addEventListener('click', () => { void runEmbedding(); });
 modal.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); closeHub(); return; }
     if (event.key !== 'Tab') return;

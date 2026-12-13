@@ -1,0 +1,82 @@
+using System.Diagnostics;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace InferBridge.Native;
+
+public sealed partial class MainWindow
+{
+    private bool _embeddingBusy;
+    private int _embeddingEpoch;
+
+    private void InvalidateEmbeddingPanel()
+    {
+        _embeddingEpoch++;
+        EmbeddingResults.Children.Clear();
+        EmbeddingStatus.Text = "Refresh the connection, then run the embedding check.";
+        UpdateEmbeddingButtons();
+    }
+
+    private void UpdateEmbeddingButtons()
+    {
+        if (EmbeddingRunButton is null || EmbeddingTextBox is null) return;
+        EmbeddingRunButton.IsEnabled = _hubMetadata is not null && !_hubBusy && !_embeddingBusy
+            && !_quitting && !_closing.IsCancellationRequested;
+        EmbeddingTextBox.IsEnabled = !_embeddingBusy;
+        EmbeddingProgress.IsActive = _embeddingBusy;
+    }
+
+    private async void EmbeddingRunButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (_hubMetadata is null || _hubBusy || _embeddingBusy || _quitting
+            || _closing.IsCancellationRequested) return;
+        string[] texts = EmbeddingPlayground.SplitTexts(EmbeddingTextBox.Text);
+        string key = ApiKeyBox.Password;
+        int epoch = _embeddingEpoch;
+        _embeddingBusy = true;
+        UpdateEmbeddingButtons();
+        EmbeddingResults.Children.Clear();
+        EmbeddingStatus.Text = "Checking the resident embedding model…";
+        try
+        {
+            EmbeddingPlayground.Validate(texts);
+            ModelSlot? slot = await _backend.GetEmbeddingSlotAsync(key, _closing.Token);
+            if (epoch != _embeddingEpoch || key != ApiKeyBox.Password || _closing.IsCancellationRequested) return;
+            if (slot?.ModelId is not string model)
+            {
+                EmbeddingStatus.Text = "No embedding model loaded. Select Load as embedding model in Model library.";
+                return;
+            }
+            EmbeddingStatus.Text = "Running local embedding inference…";
+            var timer = Stopwatch.StartNew();
+            var result = await _backend.EmbedAsync(model, texts, key, _closing.Token);
+            timer.Stop();
+            var current = await _backend.GetEmbeddingSlotAsync(key, _closing.Token);
+            if (epoch != _embeddingEpoch || key != ApiKeyBox.Password || _closing.IsCancellationRequested) return;
+            if (current?.ModelId != model || current.Device != slot.Device)
+            {
+                EmbeddingStatus.Text = "The embedding slot changed. Run a new check.";
+                return;
+            }
+            for (int i = 0; i < texts.Length; i++)
+            {
+                var line = Ui.Text(EmbeddingPlayground.Describe(i, result.Similarities[i], texts[i]));
+                line.IsTextSelectionEnabled = true;
+                EmbeddingResults.Children.Add(line);
+            }
+            EmbeddingStatus.Text = model + " · " + result.Dimensions + " dimensions · "
+                + result.Tokens + " input tokens · " + timer.ElapsedMilliseconds + " ms client round trip.";
+        }
+        catch (Exception) when (_closing.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            if (epoch == _embeddingEpoch && key == ApiKeyBox.Password)
+                EmbeddingStatus.Text = "Embedding check failed: " + SafeError(error);
+        }
+        finally
+        {
+            _embeddingBusy = false;
+            if (!_closing.IsCancellationRequested) UpdateEmbeddingButtons();
+        }
+    }
+}

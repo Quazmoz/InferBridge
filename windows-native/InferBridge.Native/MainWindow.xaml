@@ -362,6 +362,26 @@
                                                 AutomationProperties.Name="Tool setup cards" />
                             </StackPanel>
                         </Border>
+                        <Border Style="{StaticResource InferBridgeCardStyle}">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="Embedding playground" Style="{StaticResource InferBridgeSectionHeaderStyle}"
+                                           AutomationProperties.HeadingLevel="Level2" />
+                                <TextBlock Text="Compare up to eight texts with the resident embedding model. The first line is the reference; cosine similarity ranges from −1 to 1, not a probability. No model is loaded automatically."
+                                           Style="{StaticResource InferBridgeHelpTextStyle}" />
+                                <TextBox x:Name="EmbeddingTextBox" Header="Texts (one per line; first is reference)"
+                                         AcceptsReturn="True" TextWrapping="Wrap" MinHeight="96" MaxLength="12000"
+                                         Text="Paris is the capital of France.&#x0d;The Eiffel Tower is in Paris.&#x0d;Bananas are yellow." />
+                                <local:WrapRow Spacing="8">
+                                    <Button x:Name="EmbeddingRunButton" Content="Embed and compare" IsEnabled="False"
+                                            Click="EmbeddingRunButton_Click" Style="{StaticResource AccentButtonStyle}" />
+                                    <ProgressRing x:Name="EmbeddingProgress" IsActive="False" Width="20" Height="20"
+                                                  AutomationProperties.Name="Embedding check running" />
+                                </local:WrapRow>
+                                <TextBlock x:Name="EmbeddingStatus" Text="Refresh the connection, then run the embedding check."
+                                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                                <StackPanel x:Name="EmbeddingResults" Spacing="6" AutomationProperties.Name="Cosine similarity by input line" />
+                            </StackPanel>
+                        </Border>
                         <!-- Rerank for RAG: same request as the browser Connection Hub (POST /v1/rerank). -->
                         <Border Style="{StaticResource InferBridgeCardStyle}">
                             <StackPanel Spacing="12">
