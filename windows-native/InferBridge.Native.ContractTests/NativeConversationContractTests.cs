@@ -24,6 +24,13 @@ internal static class NativeConversationContractTests
         var draftQueue = new QueuedChatPrompt(Guid.NewGuid().ToString("N"), "model-a",
             "never-persist-session", "pending question", new GenerationOptions(128, 0.2, 0.8),
             "system instruction", draftNow.AddHours(1));
+        var ordinary = ParkedChatDraft.Create("model-a", "  unsent text  ", draftQueue.Generation,
+            draftQueue.SystemPrompt, draftNow.AddHours(24), []);
+        Check(ordinary.Prompt == "  unsent text  " && ordinary.ModelId == "model-a"
+            && ordinary.Generation == draftQueue.Generation && ordinary.SystemPrompt == draftQueue.SystemPrompt,
+            "ordinary draft lost composer text or generation settings");
+        Expect<InvalidDataException>(() => ParkedChatDraft.Create("model-a", " ", draftQueue.Generation,
+            null, draftNow.AddHours(24), []), "blank ordinary draft accepted");
         var draft = ParkedChatDraft.FromQueue(draftQueue, []);
         pendingStore.Save(draft, draftNow);
         var restoredDraft = new ParkedDraftStore(pendingPath).Read().Single();

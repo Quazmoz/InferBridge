@@ -1559,7 +1559,7 @@
                                         AutomationProperties.Name="Queue prompt until model is loaded" />
                                 <Button x:Name="ParkPromptButton" Content="Park prompt" Visibility="Collapsed"
                                         Click="ParkPromptButton_Click"
-                                        ToolTipService.ToolTip="Keep the queued prompt as a draft without sending." />
+                                        ToolTipService.ToolTip="Keep the text prompt as a draft without sending. Drafts expire after 24 hours." />
                                 <Button x:Name="PendingDraftsButton" Content="Pending drafts"
                                         Click="PendingDraftsButton_Click"
                                         ToolTipService.ToolTip="Open, save locally or discard parked chat drafts." />

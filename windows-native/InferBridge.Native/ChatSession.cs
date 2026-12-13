@@ -70,8 +70,15 @@ internal sealed record ParkedChatDraft(string Id, string ModelId, string Prompt,
 
     public static ParkedChatDraft FromQueue(QueuedChatPrompt prompt, IReadOnlyList<ChatTurn> turns)
     {
-        var draft = new ParkedChatDraft(Guid.NewGuid().ToString("N"), prompt.ModelId, prompt.Prompt,
-            prompt.Generation, prompt.SystemPrompt, prompt.ExpiresUtc, turns.ToList());
+        return Create(prompt.ModelId, prompt.Prompt, prompt.Generation, prompt.SystemPrompt,
+            prompt.ExpiresUtc, turns);
+    }
+
+    public static ParkedChatDraft Create(string modelId, string prompt, GenerationOptions generation,
+        string? systemPrompt, DateTimeOffset expiresUtc, IReadOnlyList<ChatTurn> turns)
+    {
+        var draft = new ParkedChatDraft(Guid.NewGuid().ToString("N"), modelId, prompt,
+            generation, systemPrompt, expiresUtc, turns.ToList());
         draft.Validate();
         return draft;
     }

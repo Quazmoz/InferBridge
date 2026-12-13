@@ -38,6 +38,7 @@ public sealed partial class MainWindow
         ExportChatMarkdownButton.IsEnabled = idle && _turns.Count > 0;
         ExportChatJsonButton.IsEnabled = idle && _turns.Count > 0;
         ImportChatJsonButton.IsEnabled = idle;
+        UpdatePendingDraftControls();
     }
 
     private static async Task<byte[]> ReadBoundedFileAsync(StorageFile file, int maximumBytes)

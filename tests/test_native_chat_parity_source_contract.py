@@ -441,3 +441,19 @@ def test_parked_drafts_require_explicit_recovery_and_send() -> None:
     assert "GenerateReplyAsync" not in restore
     assert "ManageModelAsync" not in restore
     assert "ParkCurrentQueuedPrompt();" in _source("MainWindow.xaml.cs")
+    assert restore.index("if (_pendingImages.Count > 0)") < restore.index(consume)
+    assert restore.index("if (!string.IsNullOrWhiteSpace(PromptBox.Text))") < restore.index(consume)
+
+
+def test_native_can_park_an_unqueued_text_prompt_without_engine_authorization() -> None:
+    queue = _source("MainWindow.ChatQueue.cs")
+    park = _body(queue, "private void ParkPromptButton_Click")
+    assert "CanParkUnqueuedDraft" in park
+    assert "_pendingImages.Count == 0" in queue
+    assert "ParkedChatDraft.Create(modelId, PromptBox.Text" in park
+    assert park.index("_parkedChatDrafts.Add(draft.Id, draft)") < park.index(
+        "PromptBox.Text = string.Empty;"
+    )
+    assert "GenerateReplyAsync" not in park and "ManageModelAsync" not in park
+    assert "store.Save" not in park
+    assert "_parkedChatDrafts.Count >= ParkedChatDraft.MaximumDrafts" in park

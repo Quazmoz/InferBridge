@@ -29,6 +29,10 @@ public sealed partial class MainWindow
         UpdateQueuedChatPromptUi();
     }
 
+    private bool CanParkUnqueuedDraft => !string.IsNullOrWhiteSpace(PromptBox?.Text)
+        && _pendingImages.Count == 0 && SelectedModelId is string modelId
+        && (_turns.Count == 0 || modelId == _conversationModelId);
+
     private void UpdatePendingDraftControls()
     {
         if (PendingDraftsButton is null || ParkPromptButton is null) return;
@@ -39,15 +43,40 @@ public sealed partial class MainWindow
             : "Pending drafts (" + _parkedChatDrafts.Count + ")";
         PendingDraftsButton.IsEnabled = !_chatBusy && !_isManaging && !_quitting
             && !_pendingDraftDialogOpen && !_closing.IsCancellationRequested;
-        ParkPromptButton.Visibility = _queuedChatPrompt is not null
-            ? Visibility.Visible : Visibility.Collapsed;
-        ParkPromptButton.IsEnabled = !_chatBusy && !_isManaging && !_quitting;
+        bool canPark = _queuedChatPrompt is not null || CanParkUnqueuedDraft;
+        ParkPromptButton.Visibility = canPark ? Visibility.Visible : Visibility.Collapsed;
+        ParkPromptButton.IsEnabled = canPark && !_chatBusy && !_isManaging && !_quitting
+            && !_pendingDraftDialogOpen && !_closing.IsCancellationRequested;
     }
 
     private void ParkPromptButton_Click(object sender, RoutedEventArgs args)
     {
-        if (_chatBusy || _isManaging || _quitting) return;
-        ParkCurrentQueuedPrompt();
+        if (_chatBusy || _isManaging || _quitting || _pendingDraftDialogOpen
+            || _closing.IsCancellationRequested) return;
+        if (_queuedChatPrompt is not null)
+        {
+            ParkCurrentQueuedPrompt();
+            UpdateChatButtons();
+            return;
+        }
+        if (!CanParkUnqueuedDraft || SelectedModelId is not string modelId) return;
+        UpdatePendingDraftControls();
+        try
+        {
+            if (_parkedChatDrafts.Count >= ParkedChatDraft.MaximumDrafts)
+                throw new InvalidDataException("Pending drafts are full.");
+            var draft = ParkedChatDraft.Create(modelId, PromptBox.Text, _generationOptions,
+                _systemPrompt, DateTimeOffset.UtcNow.AddHours(24), _turns);
+            _parkedChatDrafts.Add(draft.Id, draft);
+            ClearQueuedChatPrompt();
+            PromptBox.Text = string.Empty;
+            _queueNotice = "Text parked for 24 hours. Open Pending drafts to recover or save it.";
+        }
+        catch (Exception error) when (IsHistoryStorageError(error))
+        {
+            ShowChatInfo("Draft not parked", "Pending drafts are full or this draft exceeds the recovery limits. Your text remains in the composer.",
+                InfoBarSeverity.Warning);
+        }
         UpdateChatButtons();
     }
 
@@ -80,10 +109,10 @@ public sealed partial class MainWindow
                 });
             if (picker.Items.Count > 0) picker.SelectedIndex = 0;
             var panel = new StackPanel { Spacing = 10 };
-            panel.Children.Add(Ui.Text("Parked prompts never run in the background. Opening restores a draft as a new chat; review it and select Send or Queue again. Save locally writes readable text, including its transcript and system prompt, to this PC."));
+            panel.Children.Add(Ui.Text("Parked prompts never run in the background. Opening restores a draft as a new chat; review it and select Send or Queue again. Park or clear any unsent text and remove attached images before opening another draft. Save locally writes readable text, including its transcript and system prompt, to this PC."));
             panel.Children.Add(picker);
             if (drafts.Length == 0)
-                panel.Children.Add(Ui.Text("No pending drafts. Queue a prompt, then park it or switch chats."));
+                panel.Children.Add(Ui.Text("No pending drafts. Choose a chat model, write a text prompt and select Park prompt, or queue a prompt and switch chats."));
             var dialog = new ContentDialog
             {
                 XamlRoot = ((FrameworkElement)Content).XamlRoot,
@@ -131,9 +160,22 @@ public sealed partial class MainWindow
             {
                 if (selected.ExpiresUtc <= DateTimeOffset.UtcNow)
                     throw new InvalidDataException("This draft expired. Discard it from Pending drafts.");
-                // Consume before restoring. A saved transcript must never replace
-                // the original conversation or silently authorize a new request.
+                // Preserve the current composer, including attachments and an expired queue.
+                // Never consume a saved draft until it can safely replace the current text.
+                if (_pendingImages.Count > 0)
+                {
+                    ShowChatInfo("Current draft kept", "Remove attached images before opening another draft.",
+                        InfoBarSeverity.Warning);
+                    return;
+                }
                 ParkCurrentQueuedPrompt();
+                if (!string.IsNullOrWhiteSpace(PromptBox.Text))
+                {
+                    ShowChatInfo("Current draft kept", "Park or clear the current prompt before opening another draft.",
+                        InfoBarSeverity.Warning);
+                    return;
+                }
+                // Consume before restoring; opening never authorizes a generation request.
                 if (saved.Any(entry => entry.Id == selected.Id))
                     store.Remove(saved.Single(entry => entry.Id == selected.Id));
                 _parkedChatDrafts.Remove(selected.Id);
