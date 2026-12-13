@@ -26,9 +26,16 @@ public sealed partial class MainWindow
         EmbeddingProgress.IsActive = _embeddingBusy;
     }
 
+    private void EmbeddingTextBox_TextChanged(object sender, TextChangedEventArgs args)
+    {
+        if (EmbeddingResults is null || EmbeddingStatus is null || _embeddingBusy) return;
+        EmbeddingResults.Children.Clear();
+        EmbeddingStatus.Text = "Input changed. Run a new embedding check.";
+    }
+
     private async void EmbeddingRunButton_Click(object sender, RoutedEventArgs args)
     {
-        if (_hubMetadata is null || _hubBusy || _embeddingBusy || _quitting
+        if (_hubMetadata is not { } metadata || _hubBusy || _embeddingBusy || _quitting
             || _closing.IsCancellationRequested) return;
         string[] texts = EmbeddingPlayground.SplitTexts(EmbeddingTextBox.Text);
         string key = ApiKeyBox.Password;
@@ -40,7 +47,7 @@ public sealed partial class MainWindow
         try
         {
             EmbeddingPlayground.Validate(texts);
-            ModelSlot? slot = await _backend.GetEmbeddingSlotAsync(key, _closing.Token);
+            ModelSlot? slot = await _backend.GetEmbeddingSlotAsync(key, _closing.Token, metadata.SessionNonce);
             if (epoch != _embeddingEpoch || _closing.IsCancellationRequested) return;
             if (key != ApiKeyBox.Password)
             {
@@ -54,9 +61,9 @@ public sealed partial class MainWindow
             }
             EmbeddingStatus.Text = "Running local embedding inference…";
             var timer = Stopwatch.StartNew();
-            var result = await _backend.EmbedAsync(model, texts, key, _closing.Token);
+            var result = await _backend.EmbedAsync(model, texts, key, _closing.Token, metadata.SessionNonce);
             timer.Stop();
-            var current = await _backend.GetEmbeddingSlotAsync(key, _closing.Token);
+            var current = await _backend.GetEmbeddingSlotAsync(key, _closing.Token, metadata.SessionNonce);
             if (epoch != _embeddingEpoch || _closing.IsCancellationRequested) return;
             if (key != ApiKeyBox.Password)
             {

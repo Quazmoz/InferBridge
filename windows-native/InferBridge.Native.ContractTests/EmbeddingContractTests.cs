@@ -1,10 +1,82 @@
+using System.Net;
+using System.Text;
 using System.Text.Json;
 
 namespace InferBridge.Native;
 
 internal static class EmbeddingContractTests
 {
-    public static void Run()
+    private sealed class Handler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            => respond(request, token);
+    }
+
+    private static HttpResponseMessage Json(string body, HttpStatusCode status = HttpStatusCode.OK)
+        => new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+
+    public static async Task RunAsync(string root)
+    {
+        Run();
+        const int port = 19480;
+        const string owner = "embedding-panel-owner-123456";
+        const string key = "embedding-key";
+        string metadata = Path.Combine(root, "embedding-instance.json");
+        File.WriteAllText(metadata, JsonSerializer.Serialize(new { nonce = owner, port }));
+        string nonce = owner;
+        int posts = 0;
+        bool restartAfterPost = false;
+        using var client = new BackendClient(new Handler(async (request, token) =>
+        {
+            string path = request.RequestUri!.AbsolutePath;
+            if (path == "/desktop/instance")
+                return Json(JsonSerializer.Serialize(new { instance_nonce = nonce, port }));
+            if (path is "/health/live" or "/health/ready") return Json("""{"status":"ok"}""");
+            if (request.Headers.Authorization?.Parameter != key)
+                return Json("""{"detail":"unauthorized"}""", HttpStatusCode.Unauthorized);
+            if (path == "/v1/models") return Json("""{"data":[]}""");
+            if (path == "/v1/models/slots")
+                return Json("""{"slots":[{"role":"embedding","model":"embed","device":"CPU","status":"loaded"}]}""");
+            if (path != "/v1/embeddings" || request.Method != HttpMethod.Post)
+                throw new InvalidOperationException("Unexpected embedding route " + path);
+            posts++;
+            using var doc = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(token));
+            var body = doc.RootElement;
+            if (body.GetProperty("model").GetString() != "embed"
+                || body.GetProperty("encoding_format").GetString() != "float"
+                || body.GetProperty("input").GetArrayLength() != 2)
+                throw new InvalidOperationException("Unexpected embedding request.");
+            if (restartAfterPost)
+            {
+                nonce = "embedding-restarted-owner-1234";
+                File.WriteAllText(metadata, JsonSerializer.Serialize(new { nonce, port }));
+            }
+            return Json("""{"model":"embed","usage":{"prompt_tokens":2},"data":[{"index":0,"embedding":[1,0]},{"index":1,"embedding":[0,1]}]}""");
+        }), metadata);
+        var slot = await client.GetEmbeddingSlotAsync(key, CancellationToken.None, owner);
+        if (slot is not { ModelId: "embed", Device: "CPU" })
+            throw new InvalidOperationException("Resident embedding slot not resolved.");
+        var result = await client.EmbedAsync("embed", ["one", "two"], key, CancellationToken.None, owner);
+        if (posts != 1 || !result.Similarities.SequenceEqual(new double[] { 1, 0 }))
+            throw new InvalidOperationException("Embedding HTTP contract failed.");
+        restartAfterPost = true;
+        try
+        {
+            await client.EmbedAsync("embed", ["one", "two"], key, CancellationToken.None, owner);
+            throw new InvalidOperationException("Restarted engine result accepted.");
+        }
+        catch (IOException) { }
+        try
+        {
+            await client.EmbedAsync("embed", ["one", "two"], key, CancellationToken.None, owner);
+            throw new InvalidOperationException("Stale session authorized a request.");
+        }
+        catch (IOException) { }
+        if (posts != 2) throw new InvalidOperationException("Stale session reached inference or retried.");
+    }
+
+    private static void Run()
     {
         static EmbeddingOutcome Parse(string json)
         {

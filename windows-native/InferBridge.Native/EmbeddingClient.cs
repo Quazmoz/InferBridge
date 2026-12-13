@@ -73,9 +73,10 @@ internal static class EmbeddingPlayground
 
 internal sealed partial class BackendClient
 {
-    public async Task<ModelSlot?> GetEmbeddingSlotAsync(string? apiKey, CancellationToken cancellationToken)
+    public async Task<ModelSlot?> GetEmbeddingSlotAsync(string? apiKey, CancellationToken cancellationToken,
+        string expectedSessionNonce)
     {
-        string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken);
+        string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken, expectedSessionNonce);
         using var document = await GetJsonAsync(origin + "/v1/models/slots", apiKey,
             cancellationToken, TimeSpan.FromSeconds(6));
         return ModelSlot.Parse(document.RootElement)
@@ -83,16 +84,18 @@ internal sealed partial class BackendClient
     }
 
     public async Task<EmbeddingOutcome> EmbedAsync(string model, IReadOnlyList<string> texts,
-        string? apiKey, CancellationToken cancellationToken)
+        string? apiKey, CancellationToken cancellationToken, string expectedSessionNonce)
     {
         EmbeddingPlayground.Validate(texts);
         if (string.IsNullOrWhiteSpace(model) || model.Length > 512 || model.Any(char.IsControl))
             throw new ArgumentException("Invalid embedding model.", nameof(model));
-        string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken);
+        string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken, expectedSessionNonce);
         using var reply = await PostJsonAsync(origin + "/v1/embeddings", JsonSerializer.Serialize(new
         {
             model, input = texts, encoding_format = "float",
         }), apiKey, cancellationToken, TimeSpan.FromSeconds(120), MaximumChatBytes);
-        return EmbeddingPlayground.Parse(reply.RootElement, model, texts.Count);
+        var result = EmbeddingPlayground.Parse(reply.RootElement, model, texts.Count);
+        await RequireVerifiedOriginAsync(apiKey, cancellationToken, expectedSessionNonce);
+        return result;
     }
 }

@@ -234,7 +234,7 @@ modal.innerHTML = `
         <textarea class="ch-select ch-rerank-docs" id="ch-embedding-texts" rows="4" maxlength="12000">Paris is the capital of France.
 The Eiffel Tower is in Paris.
 Bananas are yellow.</textarea>
-        <button type="button" class="ch-btn" id="ch-embedding-run">Embed and compare</button>
+        <button type="button" class="ch-btn" id="ch-embedding-run" disabled>Embed and compare</button>
       </div>
       <ol class="ch-rerank-results" id="ch-embedding-results" aria-label="Cosine similarity by input line"></ol>
       <div class="ch-message" id="ch-embedding-message" role="status" aria-live="polite"></div>
@@ -356,7 +356,7 @@ function resetEmbedding() {
     embeddingController = null;
     $('#ch-embedding-results').replaceChildren();
     $('#ch-embedding-message').textContent = '';
-    $('#ch-embedding-run').disabled = false;
+    $('#ch-embedding-run').disabled = true;
     $('#ch-embedding-texts').disabled = false;
 }
 async function embeddingJson(response) {
@@ -375,7 +375,7 @@ async function embeddingJson(response) {
         }
         return JSON.parse(text + decoder.decode());
     } finally {
-        await reader.cancel();
+        try { await reader.cancel(); } catch { /* Preserve the original parse or read failure. */ }
     }
 }
 function embeddingOutcome(body, model, count) {
@@ -409,7 +409,7 @@ async function getEmbeddingSlot(signal) {
         && row.model.length <= 512);
 }
 async function runEmbedding() {
-    if (embeddingController || !metadata) return;
+    if (embeddingController || !metadata || modal.classList.contains('hidden')) return;
     const texts = $('#ch-embedding-texts').value.split(/\r?\n|\r/).map(line => line.trim()).filter(Boolean);
     const status = $('#ch-embedding-message'), list = $('#ch-embedding-results');
     list.replaceChildren();
@@ -453,7 +453,8 @@ async function runEmbedding() {
         clearTimeout(timeout);
         if (embeddingController === controller) {
             embeddingController = null;
-            $('#ch-embedding-run').disabled = false; $('#ch-embedding-texts').disabled = false;
+            $('#ch-embedding-run').disabled = !metadata || modal.classList.contains('hidden');
+            $('#ch-embedding-texts').disabled = false;
         }
     }
 }
@@ -620,15 +621,19 @@ function renderMetadata() {
 async function loadMetadata(preserveMessage = false) {
     resetEmbedding();
     activeController?.abort();
-    activeController = new AbortController();
+    const controller = new AbortController();
+    activeController = controller;
     if (!preserveMessage) setMessage();
     copyFeedback.textContent = '';
     try {
-        metadata = await api(META_PATH, {signal: activeController.signal});
+        const fresh = await api(META_PATH, {signal: controller.signal});
+        if (controller !== activeController || controller.signal.aborted) return;
+        metadata = fresh;
         renderMetadata();
+        $('#ch-embedding-run').disabled = !metadata || modal.classList.contains('hidden');
         void loadRerankSlot();
     } catch (error) {
-        if (error?.name === 'AbortError') return;
+        if (controller !== activeController || controller.signal.aborted || error?.name === 'AbortError') return;
         metadata = null; selectedModel = ''; renderMetadata();
         setMessage(error instanceof Error ? error.message : 'Connection metadata is unavailable.', true);
     }
@@ -684,6 +689,10 @@ modal.addEventListener('click', event => {
 modal.addEventListener('click', event => { const button = event.target.closest('[data-copy-target]'); if (button) { const kind = button.dataset.copyTarget; const labels = {base:'Base URL',key:'API key placeholder',model:'Model ID',python:'Python example',curl:'curl example',rerank:'Rerank curl example'}; void copy(kind, labels[kind] || 'Value'); return; } if (event.target === modal) closeHub(); });
 $('#ch-rerank-run').addEventListener('click', () => { void runRerank(); });
 $('#ch-embedding-run').addEventListener('click', () => { void runEmbedding(); });
+$('#ch-embedding-texts').addEventListener('input', () => {
+    $('#ch-embedding-results').replaceChildren();
+    $('#ch-embedding-message').textContent = 'Input changed. Run a new embedding check.';
+});
 modal.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); closeHub(); return; }
     if (event.key !== 'Tab') return;

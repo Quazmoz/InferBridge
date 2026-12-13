@@ -248,6 +248,8 @@ def test_embedding_playground_uses_explicit_resident_model_and_bounded_response(
     assert "current?.model !== slot.model" in javascript
     assert "item.textContent = score.toFixed(3)" in javascript
     assert "embeddingController !== controller" in javascript
+    assert "controller !== activeController || controller.signal.aborted" in javascript
+    assert "Input changed. Run a new embedding check." in javascript
 
 
 def test_embedding_response_parser_rejects_malformed_vectors():

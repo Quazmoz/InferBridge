@@ -104,7 +104,7 @@ try
     await NpuRecoveryContractTests.RunAsync(root);
     await DeviceModesContractTests.RunAsync(root);
     await RerankContractTests.RunAsync(root);
-    EmbeddingContractTests.Run();
+    await EmbeddingContractTests.RunAsync(root);
     await HuggingFaceAccessContractTests.RunAsync(root);
     await OnboardingContractTests.RunAsync(root);
     AppSettingsContractTests.Run(root);
