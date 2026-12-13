@@ -379,7 +379,8 @@ async function embeddingJson(response) {
     }
 }
 function embeddingOutcome(body, model, count) {
-    if (body?.model !== model || !Array.isArray(body.data) || body.data.length !== count
+    if (!Number.isInteger(count) || count < 1 || count > 8
+        || body?.model !== model || !Array.isArray(body.data) || body.data.length !== count
         || !Number.isSafeInteger(body.usage?.prompt_tokens) || body.usage.prompt_tokens < 0)
         throw new Error('Invalid embedding response.');
     const vectors = Array(count).fill(null);
@@ -424,7 +425,8 @@ async function runEmbedding() {
     try {
         const slot = await getEmbeddingSlot(controller.signal);
         if (!slot) throw new Error('No embedding model loaded. Select Load as embedding model in Model Library.');
-        if (embeddingController !== controller || browserApiKey() !== key) return;
+        if (embeddingController !== controller) return;
+        if (browserApiKey() !== key) throw new Error('API key changed. Run a new check.');
         status.textContent = 'Running local embedding inference...';
         const start = performance.now();
         const response = await fetch('/v1/embeddings', {method: 'POST', headers: uiHeaders(true, true),
@@ -432,7 +434,8 @@ async function runEmbedding() {
         const outcome = embeddingOutcome(await embeddingJson(response), slot.model, texts.length);
         const elapsed = Math.round(performance.now() - start);
         const current = await getEmbeddingSlot(controller.signal);
-        if (embeddingController !== controller || browserApiKey() !== key) return;
+        if (embeddingController !== controller) return;
+        if (browserApiKey() !== key) throw new Error('API key changed. Run a new check.');
         if (current?.model !== slot.model || current.device !== slot.device)
             throw new Error('The embedding slot changed. Run a new check.');
         outcome.similarities.forEach((score, i) => {

@@ -1467,11 +1467,14 @@
                                   SelectionMode="None"
                                   HorizontalContentAlignment="Stretch"
                                   AutomationProperties.Name="Conversation history" />
-                        <Button x:Name="ChatJumpLatestButton" Grid.Row="1" Content="Jump to latest"
-                                HorizontalAlignment="Right"
-                                Margin="0,4,0,0" Visibility="Collapsed"
-                                Click="ChatJumpLatestButton_Click"
-                                AutomationProperties.Name="Jump to latest message" />
+                        <local:WrapRow Grid.Row="1" HorizontalAlignment="Right" Spacing="8">
+                            <Button x:Name="ChatFindButton" Content="Find in chat" IsEnabled="False"
+                                    Click="ChatFindButton_Click" AutomationProperties.Name="Find text in this chat" />
+                            <Button x:Name="ChatJumpLatestButton" Content="Jump to latest"
+                                    Margin="0,4,0,0" Visibility="Collapsed"
+                                    Click="ChatJumpLatestButton_Click"
+                                    AutomationProperties.Name="Jump to latest message" />
+                        </local:WrapRow>
                         <!-- First-run guidance; the action appears only when a model is still needed. -->
                         <StackPanel x:Name="ChatEmptyState" Spacing="8"
                                     HorizontalAlignment="Center" VerticalAlignment="Center"

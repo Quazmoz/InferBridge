@@ -632,7 +632,11 @@ public sealed partial class MainWindow
                 + "\nFirst-token latency: " + BenchmarkHistory.Delta(
                     result.FirstTokenMilliseconds, previous.FirstTokenMilliseconds, true)
                 + "\nTotal latency: " + BenchmarkHistory.Delta(
-                    result.TotalMilliseconds, previous.TotalMilliseconds, true));
+                    result.TotalMilliseconds, previous.TotalMilliseconds, true)
+                + "\nModel load: " + BenchmarkHistory.Delta(
+                    result.LoadMilliseconds, previous.LoadMilliseconds, true)
+                + "\nPeak process RSS: " + BenchmarkHistory.Delta(
+                    result.ProcessRamMegabytes, previous.ProcessRamMegabytes, true));
         }
         BenchmarkComparisonSummary.Text = lines.Count > 0
             ? string.Join("\n\n", lines)

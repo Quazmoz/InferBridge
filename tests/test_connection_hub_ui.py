@@ -248,3 +248,34 @@ def test_embedding_playground_uses_explicit_resident_model_and_bounded_response(
     assert "current?.model !== slot.model" in javascript
     assert "item.textContent = score.toFixed(3)" in javascript
     assert "embeddingController !== controller" in javascript
+
+
+def test_embedding_response_parser_rejects_malformed_vectors():
+    import shutil
+    import subprocess
+
+    import pytest
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is not installed")
+    source = connection_hub_ui.CONNECTION_HUB_JS
+    start = source.index("function embeddingOutcome(")
+    end = source.index("async function getEmbeddingSlot", start)
+    program = source[start:end] + """
+const assert = require('node:assert/strict');
+const valid = {model:'embed',usage:{prompt_tokens:9},data:[
+  {index:2,embedding:[-1e300,0]}, {index:0,embedding:[1e-300,0]}, {index:1,embedding:[0,2]}
+]};
+assert.deepEqual(embeddingOutcome(valid,'embed',3),{dimensions:2,tokens:9,similarities:[1,0,-1]});
+for (const mutate of [
+  x=>x.data[0].index=0, x=>x.model='other', x=>x.data[0].embedding=[0,0],
+  x=>x.data[0].embedding=[1], x=>x.data[0].embedding=[Infinity,0],
+  x=>x.usage.prompt_tokens=-1, x=>x.data[0].embedding=['1',0]
+]) {
+  const bad=structuredClone(valid); mutate(bad);
+  assert.throws(()=>embeddingOutcome(bad,'embed',3));
+}
+assert.throws(()=>embeddingOutcome({model:'embed',usage:{prompt_tokens:0},data:[]},'embed',0));
+"""
+    subprocess.run([node, "-e", program], check=True, capture_output=True, timeout=30)

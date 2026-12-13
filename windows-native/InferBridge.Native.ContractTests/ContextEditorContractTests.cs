@@ -68,6 +68,10 @@ internal static class ContextEditorContractTests
         Check(qwen3.Last() is { Tokens: 40960, ModelMax: true, Trial: true }
             && qwen3.Select(row => row.Tokens).SequenceEqual(new[] { 2048, 4096, 8192, 16384, 32768, 40960 }),
             "a non-standard model maximum was not offered as max for this model");
+        var customPresets = ContextEditor.Presets(Config(current: 20000, recommended: 12000));
+        Check(customPresets.Single(row => row.Tokens == 20000) is { Current: true, Trial: true }
+            && customPresets.Single(row => row.Tokens == 12000) is { Recommended: true, Trial: false },
+            "nonstandard current and recommended context sizes were omitted");
         var huge = ContextEditor.Presets(Config(limit: 262144));
         Check(huge.Last() is { Tokens: 262144, ModelMax: true }
             && huge.Where(row => !row.ModelMax).Last().Tokens == 131072,

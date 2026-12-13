@@ -25,6 +25,20 @@ internal static class ChatTranscript
         return pending;
     }
 
+    /// <summary>Local, case-insensitive message search. Never modifies the request history.</summary>
+    public static string? SearchPreview(string content, string query)
+    {
+        query = query.Trim();
+        if (query.Length is < 1 or > 120) return null;
+        int index = content.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+        if (index < 0) return null;
+        int start = Math.Max(0, index - 30);
+        int end = Math.Min(content.Length, Math.Max(start + 120, index + query.Length));
+        string preview = string.Join(" ", content[start..end].Split((char[]?)null,
+            StringSplitOptions.RemoveEmptyEntries));
+        return (start > 0 ? "…" : "") + preview + (end < content.Length ? "…" : "");
+    }
+
     /// <summary>Like the web client, only the newest completed reply can be regenerated.</summary>
     public static bool CanRegenerate(IReadOnlyList<ChatTurn> turns) =>
         turns.Count >= 2 && turns[^1].Role == "assistant" && turns[^2].Role == "user";

@@ -125,7 +125,23 @@ public sealed partial class MainWindow
                 IsSecondaryButtonEnabled = drafts.Length > 0,
                 DefaultButton = ContentDialogButton.Close,
             };
+            var preview = Ui.Text("");
+            panel.Children.Add(preview);
             var discard = new Button { Content = "Discard selected draft", IsEnabled = drafts.Length > 0 };
+            void UpdateSelection()
+            {
+                var selected = (picker.SelectedItem as ComboBoxItem)?.Tag as ParkedChatDraft;
+                bool active = selected is not null && selected.ExpiresUtc > DateTimeOffset.UtcNow;
+                dialog.IsPrimaryButtonEnabled = active;
+                dialog.IsSecondaryButtonEnabled = active && !saved.Any(entry => entry.Id == selected!.Id);
+                discard.IsEnabled = selected is not null;
+                preview.Text = selected is null ? "" : "Expires " + selected.ExpiresUtc.ToLocalTime().ToString("g")
+                    + " · " + selected.Turns.Count + " transcript messages\n"
+                    + selected.Prompt[..Math.Min(600, selected.Prompt.Length)]
+                    + (selected.Prompt.Length > 600 ? "…" : "");
+            }
+            picker.SelectionChanged += (_, _) => UpdateSelection();
+            UpdateSelection();
             discard.Click += (_, _) =>
             {
                 if (picker.SelectedItem is not ComboBoxItem { Tag: ParkedChatDraft item }) return;
@@ -136,7 +152,7 @@ public sealed partial class MainWindow
                     _parkedChatDrafts.Remove(item.Id);
                     picker.Items.Remove(picker.SelectedItem);
                     if (picker.Items.Count > 0) picker.SelectedIndex = 0;
-                    else dialog.IsPrimaryButtonEnabled = dialog.IsSecondaryButtonEnabled = discard.IsEnabled = false;
+                    UpdateSelection();
                     UpdatePendingDraftControls();
                 }
                 catch (Exception error) when (IsHistoryStorageError(error))

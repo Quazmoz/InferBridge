@@ -67,6 +67,11 @@ internal static class ChatParityContractTests
         var history = new List<ChatTurn>();
         for (int i = 0; i < 24; i++)
             history.Add(new ChatTurn(i % 2 == 0 ? "user" : "assistant", "turn " + i));
+        Check(ChatTranscript.SearchPreview("A local Model", " model ") == "A local Model"
+            && ChatTranscript.SearchPreview("nothing here", "model") is null
+            && ChatTranscript.SearchPreview("anything", " ") is null
+            && ChatTranscript.SearchPreview(new string('x', 200) + "needle", "needle")!.Contains("needle"),
+            "local transcript search did not preserve the matching text");
         var request = ChatTranscript.ForRequest(history, new ChatTurn("user", "next"));
         Check(request.Count <= ChatTranscript.MaximumRequestTurns && request[0].Role == "user"
             && request[^1].Content == "next", "request window was not trimmed by whole pairs");

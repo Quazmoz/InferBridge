@@ -337,10 +337,10 @@ SCRIPT_LAB = r"""
     }
 
     function deltaText(current, previous, label, lowerIsBetter = false) {
-        const now = Number(current);
-        const before = Number(previous);
-        if (!Number.isFinite(now) || !Number.isFinite(before) || before === 0) return '';
-        const delta = ((now - before) / before) * 100;
+        if (typeof current !== 'number' || typeof previous !== 'number'
+            || !Number.isFinite(current) || !Number.isFinite(previous) || current < 0 || previous <= 0) return '';
+        const delta = ((current - previous) / previous) * 100;
+        if (!Number.isFinite(delta)) return '';
         if (Math.abs(delta) < 0.5) return `${label} essentially unchanged`;
         const arrow = delta > 0 ? '↑' : '↓';
         const improved = lowerIsBetter ? delta < 0 : delta > 0;
@@ -350,11 +350,15 @@ SCRIPT_LAB = r"""
     function comparisonHtml(run, row) {
         const previous = previousComparableRow(run, row);
         if (!previous) return '';
-        const speed = benchmarkSpeed(row).value;
-        const previousSpeed = benchmarkSpeed(previous).value;
+        const speed = benchmarkSpeed(row);
+        const previousSpeed = benchmarkSpeed(previous);
         const parts = [
-            deltaText(speed, previousSpeed, 'Generation'),
+            speed.legacy === previousSpeed.legacy
+                ? deltaText(speed.value, previousSpeed.value, speed.legacy ? 'Legacy overall' : 'Decode') : '',
             deltaText(row.time_to_first_token_ms, previous.time_to_first_token_ms, 'TTFT', true),
+            deltaText(row.total_latency_ms, previous.total_latency_ms, 'Total latency', true),
+            deltaText(row.load_time_ms, previous.load_time_ms, 'Load', true),
+            deltaText(row.peak_process_ram_mb, previous.peak_process_ram_mb, 'Process RSS', true),
         ].filter(Boolean);
         return parts.length ? `<div class="benchmark-delta">${escapeHtml(parts.join(' · '))}</div>` : '';
     }

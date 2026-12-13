@@ -73,7 +73,8 @@ internal static class ContextEditor
     public static IReadOnlyList<ContextPreset> Presets(ContextConfiguration context)
     {
         int lower = LowerBound(context), upper = UpperBound(context);
-        var values = StandardPresets.Where(value => value >= lower && value <= upper).ToList();
+        var values = StandardPresets.Concat(new[] { context.Current, context.Recommended })
+            .Where(value => value >= lower && value <= upper).Distinct().ToList();
         bool verifiedMax = context.ArchitectureLimit is not null && upper >= lower;
         if (verifiedMax && !values.Contains(upper)) values.Add(upper);
         return values.OrderBy(value => value)

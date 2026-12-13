@@ -1386,6 +1386,7 @@ public sealed partial class MainWindow : Window
             && !rebuilding && SelectedChatModel?.Status == "loaded"
             && (_turns.Count == 0 || SelectedModelId == _conversationModelId) && _queuedChatPrompt is null;
         CancelButton.IsEnabled = _chatBusy;
+        ChatFindButton.IsEnabled = !_chatBusy && !_quitting && ChatHistory.Items.Count > 0;
         CopyLastReplyButton.IsEnabled = !_chatBusy && !_quitting
             && _turns.LastOrDefault() is { Role: "assistant" };
         RegenerateButton.IsEnabled = !_chatBusy && !_isManaging && !RefreshLocksControls && !_quitting
@@ -1985,9 +1986,12 @@ public sealed partial class MainWindow : Window
             };
             _turns.Add(reply);
             if (assistantItem?.Content is Border assistantBubble)
+            {
+                assistantItem.Tag = reply;
                 assistantBubble.Child = BuildChatContent("InferBridge", answer.Length > 8000
                     ? answer[..8000] + "\n… Response truncated for the native conversation."
                     : answer, reply);
+            }
             committed = true;
             if (replacedItem is not null) ChatHistory.Items.Remove(replacedItem);
             long firstTicks = Interlocked.Read(ref firstTokenTicks);
@@ -2077,6 +2081,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdateChatEmptyState()
     {
+        ChatFindButton.IsEnabled = !_chatBusy && !_quitting && ChatHistory.Items.Count > 0;
         ChatJumpLatestButton.Visibility = ChatHistory.Items.Count == 0
             ? Visibility.Collapsed : Visibility.Visible;
         ChatEmptyState.Visibility = ChatHistory.Items.Count == 0
@@ -2120,6 +2125,7 @@ public sealed partial class MainWindow : Window
         var item = new ListViewItem
         {
             Content = bubble,
+            Tag = turn,
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             Padding = new Thickness(0),
         };

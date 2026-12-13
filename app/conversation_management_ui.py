@@ -881,6 +881,12 @@ CONVERSATION_MANAGEMENT_JS = r"""
         setTimeout(() => URL.revokeObjectURL(url), 0);
     }
 
+    // Native JSON uses optional Unix milliseconds. Do not invent timestamps for older messages.
+    function messageTimestamp(value) {
+        return Number.isSafeInteger(value) && value >= -62135596800000 && value <= 253402300799999
+            ? value : null;
+    }
+
     function exportableMessages(chat) {
         return (chat.messages || [])
             .filter(message => ['user', 'assistant'].includes(message?.role))
@@ -889,6 +895,8 @@ CONVERSATION_MANAGEMENT_JS = r"""
                 role: message.role === 'user' ? 'user' : 'assistant',
                 content: messageText(message),
             };
+            const timestamp = messageTimestamp(message.timestamp);
+            if (timestamp !== null) output.timestamp = timestamp;
             if (message.meta && typeof message.meta === 'object') {
                 const meta = {};
                 if (typeof message.meta.model === 'string') meta.model = message.meta.model.slice(0, 200);
@@ -1036,6 +1044,8 @@ CONVERSATION_MANAGEMENT_JS = r"""
         if (!['user', 'assistant'].includes(message.role)) throw new Error('Imported messages may only use user or assistant roles.');
         if (typeof message.content !== 'string') throw new Error('Imported message content must be text.');
         const output = { role: message.role, content: message.content };
+        const timestamp = messageTimestamp(message.timestamp);
+        if (timestamp !== null) output.timestamp = timestamp;
         if (message.meta && typeof message.meta === 'object') {
             const meta = {};
             if (typeof message.meta.model === 'string') meta.model = message.meta.model.slice(0, 200);

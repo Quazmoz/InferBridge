@@ -95,6 +95,50 @@ public sealed partial class MainWindow
         return container;
     }
 
+    private async void ChatFindButton_Click(object sender, RoutedEventArgs args)
+    {
+        if (_chatBusy || _quitting || _closing.IsCancellationRequested) return;
+        string conversation = _currentConversationId;
+        var query = new TextBox { Header = "Search this chat", MaxLength = 120 };
+        var matches = new ComboBox { Header = "Matching messages", HorizontalAlignment = HorizontalAlignment.Stretch };
+        var status = Ui.Text("Enter text to find messages.");
+        var panel = new StackPanel { Spacing = 8 };
+        panel.Children.Add(query);
+        panel.Children.Add(matches);
+        panel.Children.Add(status);
+        var dialog = new ContentDialog
+        {
+            XamlRoot = ((FrameworkElement)Content).XamlRoot,
+            Title = "Find in chat", Content = panel, PrimaryButtonText = "Jump to message",
+            CloseButtonText = "Close", IsPrimaryButtonEnabled = false,
+            DefaultButton = ContentDialogButton.Close,
+        };
+        query.TextChanged += (_, _) =>
+        {
+            matches.Items.Clear();
+            foreach (var item in ChatHistory.Items.OfType<ListViewItem>())
+            {
+                if (item.Tag is not ChatTurn turn
+                    || ChatTranscript.SearchPreview(turn.Content, query.Text) is not string preview) continue;
+                matches.Items.Add(new ComboBoxItem
+                {
+                    Content = (turn.Role == "user" ? "You" : "InferBridge") + " · " + preview,
+                    Tag = item,
+                });
+                if (matches.Items.Count >= 100) break;
+            }
+            if (matches.Items.Count > 0) matches.SelectedIndex = 0;
+            dialog.IsPrimaryButtonEnabled = matches.Items.Count > 0;
+            status.Text = matches.Items.Count == 100 ? "First 100 matching messages. Refine your search."
+                : matches.Items.Count + " matching message(s).";
+        };
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary
+            && !_chatBusy && !_closing.IsCancellationRequested && conversation == _currentConversationId
+            && matches.SelectedItem is ComboBoxItem { Tag: ListViewItem item }
+            && ChatHistory.Items.Contains(item))
+            ChatHistory.ScrollIntoView(item);
+    }
+
     private void ChatJumpLatestButton_Click(object sender, RoutedEventArgs args)
     {
         if (GetChatScrollViewer(ChatHistory) is ScrollViewer scroll)

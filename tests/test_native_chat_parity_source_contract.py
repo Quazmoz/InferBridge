@@ -457,3 +457,13 @@ def test_native_can_park_an_unqueued_text_prompt_without_engine_authorization() 
     assert "GenerateReplyAsync" not in park and "ManageModelAsync" not in park
     assert "store.Save" not in park
     assert "_parkedChatDrafts.Count >= ParkedChatDraft.MaximumDrafts" in park
+
+
+def test_native_transcript_search_uses_rendered_message_identity() -> None:
+    root = _xaml()
+    assert _named(root, "ChatFindButton").get("Click") == "ChatFindButton_Click"
+    renderer = _source("MainWindow.ChatRendering.cs")
+    assert "ChatTranscript.SearchPreview(turn.Content, query.Text)" in renderer
+    assert "ChatHistory.Items.Contains(item)" in renderer
+    assert "conversation == _currentConversationId" in renderer
+    assert "assistantItem.Tag = reply;" in _source("MainWindow.xaml.cs")

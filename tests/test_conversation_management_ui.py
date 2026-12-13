@@ -65,3 +65,11 @@ def test_conversation_management_clears_transient_chat_state_and_traps_rename_fo
     assert "safeTimestamp" in script
     assert "MAX_DATE_MS" in script
     assert "['user', 'assistant'].includes(message?.role)" in script
+
+
+def test_native_message_timestamps_survive_browser_json_round_trip() -> None:
+    script = conversation_management_ui.CONVERSATION_MANAGEMENT_JS
+    assert "function messageTimestamp(value)" in script
+    assert script.count("if (timestamp !== null) output.timestamp = timestamp;") == 2
+    assert "Number.isSafeInteger(value)" in script
+    assert "value <= 253402300799999" in script
