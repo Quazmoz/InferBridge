@@ -87,7 +87,9 @@ def test_native_message_timestamp_validation_matches_exchange_bounds() -> None:
     source = conversation_management_ui.CONVERSATION_MANAGEMENT_JS
     start = source.index("function messageTimestamp(")
     end = source.index("function exportableMessages(", start)
-    program = source[start:end] + """
+    program = (
+        source[start:end]
+        + """
 const assert = require('node:assert/strict');
 for (const valid of [0,-62135596800000,253402300799999,1797130800000]) {
   assert.equal(messageTimestamp(valid),valid);
@@ -96,4 +98,5 @@ for (const invalid of [null,undefined,'123',1.5,NaN,Infinity,253402300800000]) {
   assert.equal(messageTimestamp(invalid),null);
 }
 """
+    )
     subprocess.run([node, "-e", program], check=True, capture_output=True, timeout=30)

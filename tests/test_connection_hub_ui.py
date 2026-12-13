@@ -262,7 +262,9 @@ def test_embedding_response_parser_rejects_malformed_vectors():
     source = connection_hub_ui.CONNECTION_HUB_JS
     start = source.index("function embeddingOutcome(")
     end = source.index("async function getEmbeddingSlot", start)
-    program = source[start:end] + """
+    program = (
+        source[start:end]
+        + """
 const assert = require('node:assert/strict');
 const valid = {model:'embed',usage:{prompt_tokens:9},data:[
   {index:2,embedding:[-1e300,0]}, {index:0,embedding:[1e-300,0]}, {index:1,embedding:[0,2]}
@@ -278,4 +280,5 @@ for (const mutate of [
 }
 assert.throws(()=>embeddingOutcome({model:'embed',usage:{prompt_tokens:0},data:[]},'embed',0));
 """
+    )
     subprocess.run([node, "-e", program], check=True, capture_output=True, timeout=30)
