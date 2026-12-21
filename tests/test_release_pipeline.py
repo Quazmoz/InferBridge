@@ -147,6 +147,15 @@ def test_third_party_source_with_example_paths_is_allowed(tmp_path):
     scan_release_path(tmp_path)
 
 
+def test_root_internal_readme_with_example_secret_is_allowed(tmp_path):
+    _bundle_file(
+        tmp_path,
+        "_internal/README.md",
+        'Example: TOKEN="hf_94wBhPGpKrrTH3KDchhKpRxZwd6dmHWLL"\n',
+    )
+    scan_release_path(tmp_path)
+
+
 def test_our_bundled_secret_value_is_still_rejected(tmp_path):
     # Application-owned files (directly under _internal or under app/runtime/web)
     # are still deep-scanned for secret values.

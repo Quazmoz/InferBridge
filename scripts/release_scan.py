@@ -58,7 +58,9 @@ def _is_dependency_file(relative: Path) -> bool:
     if "_internal" not in parts:
         return False
     rest = parts[parts.index("_internal") + 1 :]
-    return len(rest) >= 2 and rest[0] not in _APP_OWNED_ROOTS
+    if not rest or rest[0] in _APP_OWNED_ROOTS:
+        return False
+    return len(rest) >= 2 or rest[-1] == "readme.md"
 
 
 def sha256_file(path: Path) -> str:
