@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app import chat_format
+from app.engine_handoff_safety import count_tokens_with_current_engine, current_engine_lease
 from app.model_roles import is_generation_backend
 from runtime.openvino_engine import GenParams
 
@@ -48,24 +49,31 @@ class AutoBenchmarkRunnerMixin:
         *,
         load_time_ms: float | None,
     ) -> None:
+        # This is opportunistic evidence: it must never queue behind (or hold the model
+        # lock right after) a user request, or an Eject issued as soon as the user's
+        # reply finishes is refused as busy. Every lock use below is an "idle?" check
+        # followed by an uncontended acquire with no intervening await, so the
+        # benchmark either runs on an idle model or is skipped until the next load.
         await asyncio.sleep(1.0)
-        lock = manager.get_lock(model_id)
-        for _ in range(60):
-            if not lock.locked():
-                break
-            await asyncio.sleep(0.5)
+
+        def busy() -> bool:
+            return manager.get_lock(model_id).locked()
+
         engine = manager.engines.get(model_id)
         cfg = manager.catalog.get(model_id)
-        if engine is None or cfg is None:
+        if engine is None or cfg is None or busy():
             return
         try:
-            prompt, prompt_tokens = await asyncio.to_thread(
-                chat_format.build_prompt_within_budget,
-                [{"role": "user", "content": AUTOMATIC_PROMPT}],
-                engine.apply_chat_template,
-                engine.count_tokens,
-                cfg.max_prompt_len,
-            )
+            async with current_engine_lease(manager, engine) as active_engine:
+                prompt, prompt_tokens = await asyncio.to_thread(
+                    chat_format.build_prompt_within_budget,
+                    [{"role": "user", "content": AUTOMATIC_PROMPT}],
+                    active_engine.apply_chat_template,
+                    active_engine.count_tokens,
+                    cfg.max_prompt_len,
+                )
+            if busy():
+                return
             params = GenParams(
                 max_new_tokens=min(24, max(cfg.max_context_len - prompt_tokens - 8, 1)),
                 temperature=0.0,
@@ -85,7 +93,9 @@ class AutoBenchmarkRunnerMixin:
                 await stream.aclose()
             latency_s = max(time.perf_counter() - started, 0.000001)
             text = "".join(chunks)
-            completion_tokens = await asyncio.to_thread(engine.count_tokens, text)
+            if busy():
+                return
+            completion_tokens = await count_tokens_with_current_engine(manager, engine, text)
             tps = completion_tokens / latency_s
             ttft_s = first_token_at - started if first_token_at is not None else None
             decode_tps = None
