@@ -167,8 +167,8 @@ function Sign-AndVerify([string]$Path) {
 
 function Assert-Signature([string]$Path) {
     $SignTool = Resolve-SignTool
-    & $SignTool verify /pa /all $Path | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Authenticode verification failed for $([IO.Path]::GetFileName($Path))." }
+    & $SignTool verify /pa /all /tw $Path | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "Timestamped Authenticode verification failed for $([IO.Path]::GetFileName($Path)) (exit $LASTEXITCODE)." }
 }
 
 if ($Sign -and $Unsigned) { throw "Use either -Sign or -Unsigned, not both." }

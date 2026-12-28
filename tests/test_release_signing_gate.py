@@ -1,4 +1,5 @@
 import json
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -88,7 +89,7 @@ def test_signed_claim_runs_exact_verification_for_all_executables(tmp_path, monk
     monkeypatch.setattr("scripts.verify_release_signing.subprocess.run", fake_run)
     assert verify_release_signing(tmp_path, "9.9.9") is True
     assert len(calls) == 3
-    assert all(call[1:4] == ["verify", "/pa", "/all"] for call in calls)
+    assert all(call[1:5] == ["verify", "/pa", "/all", "/tw"] for call in calls)
     assert "Successfully verified" in capsys.readouterr().out
 
 
@@ -106,6 +107,22 @@ def test_failed_signtool_verification_blocks_signed_claim(tmp_path, monkeypatch)
         "scripts.verify_release_signing.subprocess.run", lambda *_args, **_kwargs: Result()
     )
     with pytest.raises(SigningVerificationError, match="exit code 1"):
+        verify_release_signing(tmp_path, "9.9.9")
+
+
+def test_missing_native_timestamp_blocks_signed_claim(tmp_path, monkeypatch):
+    _write_release(tmp_path, installer=True, launcher=True)
+    tool = tmp_path / "signtool.exe"
+    tool.touch()
+
+    def fake_run(arguments, **_kwargs):
+        if Path(arguments[-1]).name == "InferBridge.Native.exe" and "/tw" in arguments:
+            return subprocess.CompletedProcess(arguments, 2, "The signature is not timestamped.")
+        return subprocess.CompletedProcess(arguments, 0, "Successfully verified")
+
+    monkeypatch.setenv("OV_LLM_SIGNTOOL_PATH", str(tool))
+    monkeypatch.setattr("scripts.verify_release_signing.subprocess.run", fake_run)
+    with pytest.raises(SigningVerificationError, match=r"InferBridge\.Native\.exe.*exit code 2"):
         verify_release_signing(tmp_path, "9.9.9")
 
 

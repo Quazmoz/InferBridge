@@ -114,20 +114,20 @@ The release build:
 
 1. generates the application PNG and multi-resolution ICO assets;
 2. embeds the ICO in the packaged launcher and installer;
-3. signs the packaged launcher before portable staging;
-4. timestamps the signature;
-5. verifies the launcher with `signtool verify /pa /all`;
+3. signs the engine and native launchers before portable staging;
+4. timestamps the signatures;
+5. verifies both launchers with `signtool verify /pa /all /tw`;
 6. compiles the installer;
 7. signs, timestamps, and verifies the installer;
 8. marks trust fields true only after verification succeeds.
 
 A signing, timestamp, or verification failure blocks a signed release. The ZIP archive itself is not Authenticode-signed. Its manifest records whether the contained launcher signature was verified, and users must still verify the ZIP SHA-256 checksum.
 
-`/tr <url> /td SHA256` applies an RFC 3161 timestamp. Before publishing a release whose metadata claims signatures, `publish_release.ps1` independently runs `signtool verify /pa /all` against the installer, the engine launcher and the native WinUI launcher extracted from the portable ZIP. A missing SignTool, partial claim, manifest/summary disagreement, missing artifact, malformed ZIP, or nonzero verification result blocks publication.
+`/tr <url> /td SHA256` applies an RFC 3161 timestamp. Before publishing a release whose metadata claims signatures, `publish_release.ps1` independently runs `signtool verify /pa /all /tw` against the installer, the engine launcher and the native WinUI launcher extracted from the portable ZIP. `/tw` warns if a signature has no timestamp; both the build and publisher reject that nonzero exit code. The verification switch checks for a timestamp, not its protocol, so external signing must separately use RFC 3161. A missing SignTool, partial claim, manifest/summary disagreement, missing artifact, malformed ZIP, or nonzero verification result blocks publication.
 
-Stable publication currently runs the signing verifier **without** `--require-signed`, so genuinely unsigned artifacts with consistent unsigned manifest and summary claims may be published. The optional `--require-signed` flag exists for a future signed-only policy but is **not** enabled by `scripts/publish_release.ps1`. An artifact that claims to be signed is still rejected unless both signatures pass independent verification.
+Stable publication currently runs the signing verifier **without** `--require-signed`, so genuinely unsigned artifacts with consistent unsigned manifest and summary claims may be published. The optional `--require-signed` flag exists for a future signed-only policy but is **not** enabled by `scripts/publish_release.ps1`. A release that claims to be signed is still rejected unless all three executables pass independent verification.
 
-Signed releases must include both the portable launcher and installer; `-Sign` cannot be combined with `-SkipPortable` or `-SkipInstaller`.
+Signed releases must include the launcher-containing portable ZIP and installer; `-Sign` cannot be combined with `-SkipPortable` or `-SkipInstaller`.
 
 Unsigned validation:
 

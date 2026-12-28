@@ -116,7 +116,7 @@ def test_build_script_generates_checksums_unsigned_names_and_brand_assets():
     assert "OV_LLM_SIGN_CERT_SHA1" in release
     assert '"/tr", $Timestamp, "/td", "SHA256"' in release
     assert '"signtool", "verify", "/pa", "/all"' not in release
-    assert "& $SignTool verify /pa /all $Path" in release
+    assert "& $SignTool verify /pa /all /tw $Path" in release
     assert "Configure either OV_LLM_SIGN_CERT_SHA1" in release
     assert "PFX signing requires OV_LLM_SIGN_CERTIFICATE_PASSWORD" in release
     assert "Signed releases require both" in release

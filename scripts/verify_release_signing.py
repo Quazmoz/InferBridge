@@ -60,7 +60,7 @@ def _verify(tool: str, path: Path) -> None:
     if not path.is_file():
         raise SigningVerificationError(f"Signed artifact is missing: {path.name}")
     result = subprocess.run(
-        [tool, "verify", "/pa", "/all", str(path)],
+        [tool, "verify", "/pa", "/all", "/tw", str(path)],
         check=False,
         text=True,
         stdout=subprocess.PIPE,
@@ -72,7 +72,7 @@ def _verify(tool: str, path: Path) -> None:
         print(result.stdout.rstrip())
     if result.returncode:
         raise SigningVerificationError(
-            f"signtool verify /pa /all failed for {path.name} with exit code {result.returncode}."
+            f"signtool verify /pa /all /tw failed for {path.name} with exit code {result.returncode}."
         )
 
 
@@ -151,7 +151,7 @@ def verify_release_signing(
         _verify(tool, native)
     print(
         "Publisher independently verified installer, engine and native launcher "
-        "Authenticode signatures."
+        "timestamped Authenticode signatures."
     )
     return True
 
