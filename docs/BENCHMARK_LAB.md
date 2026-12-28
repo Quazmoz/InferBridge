@@ -38,7 +38,9 @@ AUTO → GPU
 NPU → unavailable
 ```
 
-InferBridge never treats a requested routing expression as proof that the same physical device executed the graph.
+InferBridge never treats a requested routing expression as proof of physical execution.
+If it cannot identify one physical device for a combined target, `actual_device` stays
+`null`, including when a legacy `MULTI:` request was migrated to `AUTO:`.
 
 ## Presets
 
@@ -80,7 +82,34 @@ The browser Benchmark Lab's **Compare combined modes** button selects one prepar
 | `HETERO:GPU,CPU` | Layers split across the GPU and CPU. |
 | `MULTI:GPU,CPU` | AUTO cumulative throughput: the engine migrates it to `AUTO:GPU,CPU` with `PERFORMANCE_HINT=CUMULATIVE_THROUGHPUT`. |
 
-Each row reports TTFT, tok/s, load time and peak InferBridge process RAM (RSS, not GPU or NPU memory). That is at most six combinations, inside the eight-combination ceiling. The native Benchmark Lab has the same **Compare combined modes** button (beside **Benchmark thoroughness**); it lists `HETERO:GPU,CPU` and `MULTI:GPU,CPU` as experimental device choices only when both a GPU and a CPU are detected. Combined-mode results have not been recorded on Core Ultra hardware yet.
+Each row reports TTFT, tok/s, load time and peak InferBridge process RAM (RSS, not GPU or NPU memory). That is at most six combinations, inside the eight-combination ceiling. The native Benchmark Lab has the same **Compare combined modes** button (beside **Benchmark thoroughness**); it lists `HETERO:GPU,CPU` and `MULTI:GPU,CPU` as experimental device choices only when both a GPU and a CPU are detected. Benchmarking a mode can reveal a compile failure; it does not mean the app recommends loading it. See the [Core Ultra example](DEVICE_SUPPORT.md#core-ultra-example).
+
+### Compare concurrent requests
+
+Combined modes above time one request at a time. To find out whether sending
+**independent requests** to different accelerators beats running them all on
+one device, use the standalone benchmark with prepared local models:
+
+```powershell
+python scripts/benchmark_devices.py <model-id-or-directory> --parallel --devices "CPU;GPU;NPU" --npu-model <npu-compatible-export> --runs 5
+```
+
+Run this while the app and other inference workloads are idle, with enough
+memory for all selected pipelines. `--npu-model` is optional; it selects a
+different export when the regular model does not compile on the NPU. Prefer
+the same model and comparable exports; different quantization can change
+outputs as well as performance. Use `--devices "CPU;GPU"` to test a two-device
+pool, or `"GPU;NPU"` to see if dropping the CPU helps under contention.
+
+Each row runs the same number of requests per batch: one per selected device
+in parallel, or all requests in series on the named device. The models stay
+loaded, and each gets one warm-up before timing. Compare **req/s** for batch
+throughput, **latency_s** for mean batch completion time, and **ttft_s** for
+mean time from each request's start to its first output (not including any
+serial queue wait). `--json` also records per-device TTFT and latency. Check `tokens` per
+batch: if outputs stop at different lengths, request throughput alone can be
+misleading. This tests standalone GenAI pipelines, not app-server overhead,
+power efficiency, or the speed of one chat.
 
 ## Metric definitions
 
@@ -257,6 +286,11 @@ A benchmark can influence recommendations only when:
 - a device-specific recommendation has both requested and actual execution on the same direct device
 
 When current evidence exists, the Advisor view exposes **Measured on this PC** with generation speed, first-token time, and requested → actual device.
+
+For the **Fastest** profile, compare two or more direct devices in the same
+manual Benchmark Lab run. Comparable measured decode speed takes precedence
+over the device heuristics, with first-token time breaking ties. This is a
+recommendation, not an automatic switch of a loaded model.
 
 Synthetic mock runs remain visible in Benchmark Lab history but are ignored as recommendation evidence.
 

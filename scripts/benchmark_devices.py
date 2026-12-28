@@ -13,8 +13,10 @@ import json
 import statistics
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from threading import Barrier
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +25,7 @@ if str(ROOT) not in sys.path:
 
 from app import model_registry  # noqa: E402
 from app.config import BASE_DIR  # noqa: E402
+from app.device_modes import engine_properties  # noqa: E402
 from runtime import device_check  # noqa: E402
 from runtime.openvino_engine import build_plugin_config  # noqa: E402
 
@@ -30,12 +33,11 @@ DEFAULT_DEVICES = [
     "CPU",
     "GPU",
     "NPU",
-    "AUTO:NPU,GPU,CPU",
-    "AUTO:GPU,NPU,CPU",
+    "AUTO:GPU,CPU",
 ]
 EXPERIMENTAL_DEVICES = [
-    "MULTI:NPU,GPU,CPU",
-    "HETERO:NPU,GPU,CPU",
+    "MULTI:GPU,CPU",
+    "HETERO:GPU,CPU",
 ]
 DEFAULT_PROMPT = (
     "You are running a local OpenVINO benchmark. In three short bullet points, "
@@ -54,6 +56,9 @@ class BenchmarkResult:
     tokens_per_s: float | None = None
     runs: int = 0
     error: str | None = None
+    requests_per_s: float | None = None
+    worker_ttft_s: dict[str, float | None] | None = None
+    worker_latency_s: dict[str, float] | None = None
 
 
 @dataclass
@@ -102,13 +107,13 @@ def _generate_once(pipe: Any, ov_genai: Any, prompt: str, max_new_tokens: int) -
 
     def streamer(piece: str) -> bool:
         nonlocal first_token_at
-        if first_token_at is None:
+        if piece and first_token_at is None:
             first_token_at = time.perf_counter()
         pieces.append(str(piece))
         return False
 
     try:
-        pipe.generate(prompt, cfg, streamer)
+        result = pipe.generate(prompt, cfg, streamer)
         text = "".join(pieces)
     except TypeError:
         first_token_at = None
@@ -117,7 +122,11 @@ def _generate_once(pipe: Any, ov_genai: Any, prompt: str, max_new_tokens: int) -
 
     latency = time.perf_counter() - start
     ttft = None if first_token_at is None else first_token_at - start
-    return GenerationRun(ttft_s=ttft, latency_s=latency, output_tokens=_count_tokens(pipe, text))
+    metrics = getattr(result, "perf_metrics", None)
+    generated_tokens = (
+        metrics.get_num_generated_tokens() if metrics is not None else _count_tokens(pipe, text)
+    )
+    return GenerationRun(ttft_s=ttft, latency_s=latency, output_tokens=generated_tokens)
 
 
 def _resolve_model_path(model: str, models_file: Path) -> Path:
@@ -168,11 +177,22 @@ def _print_table(results: list[BenchmarkResult]) -> None:
             _format_seconds(result.latency_s),
             str(result.output_tokens) if result.output_tokens is not None else "-",
             _format_rate(result.tokens_per_s),
+            _format_rate(result.requests_per_s),
             result.error or "",
         ]
         for result in results
     ]
-    headers = ["device", "status", "load_s", "ttft_s", "latency_s", "tokens", "tok/s", "error"]
+    headers = [
+        "device",
+        "status",
+        "load_s",
+        "ttft_s",
+        "latency_s",
+        "tokens",
+        "tok/s",
+        "req/s",
+        "error",
+    ]
     widths = [len(header) for header in headers]
     for row in rows:
         for idx, cell in enumerate(row):
@@ -200,12 +220,10 @@ def _benchmark_device(
     cache_dir: Path | None,
 ) -> BenchmarkResult:
     try:
-        config = build_plugin_config(device, max_prompt_len, cache_dir)
+        target, properties, _ = engine_properties(device, backend="openvino-genai")
+        config = build_plugin_config(target, max_prompt_len, cache_dir, extra_properties=properties)
         load_start = time.perf_counter()
-        if config:
-            pipe = ov_genai.LLMPipeline(str(model_path), device, **config)
-        else:
-            pipe = ov_genai.LLMPipeline(str(model_path), device)
+        pipe = ov_genai.LLMPipeline(str(model_path), target, **config)
         load_time = time.perf_counter() - load_start
 
         generated = [_generate_once(pipe, ov_genai, prompt, max_new_tokens) for _ in range(runs)]
@@ -229,6 +247,85 @@ def _benchmark_device(
         return BenchmarkResult(device=device, success=False, runs=0, error=str(exc))
 
 
+def _benchmark_parallel(
+    ov_genai: Any,
+    models: dict[str, Path],
+    *,
+    prompt: str,
+    runs: int,
+    max_new_tokens: int,
+    max_prompt_len: int,
+    cache_dir: Path,
+) -> list[BenchmarkResult]:
+    """Compare equal-size batches against each serial device, with all pipelines warm."""
+    pipes = {}
+    load_times = {}
+    for device, path in models.items():
+        print(f"Loading and warming up {device}...", flush=True)
+        start = time.perf_counter()
+        config = build_plugin_config(device, max_prompt_len, cache_dir)
+        try:
+            pipes[device] = ov_genai.LLMPipeline(str(path), device, **config)
+            load_times[device] = time.perf_counter() - start
+            _generate_once(pipes[device], ov_genai, prompt, max_new_tokens)
+        except RuntimeError as exc:
+            raise RuntimeError(f"{device} could not load or warm up {path}: {exc}") from exc
+
+    def generate(device: str, start_together: Barrier | None) -> GenerationRun:
+        if start_together is not None:
+            start_together.wait(timeout=10)
+        return _generate_once(pipes[device], ov_genai, prompt, max_new_tokens)
+
+    with ThreadPoolExecutor(max_workers=len(pipes)) as pool:
+
+        def measure(devices: list[str], *, parallel: bool) -> BenchmarkResult:
+            label = "+".join(devices) if parallel else devices[0]
+            print(f"Measuring {label}...", flush=True)
+            latencies: list[float] = []
+            samples: dict[str, list[GenerationRun]] = {device: [] for device in devices}
+            for _ in range(runs):
+                start = time.perf_counter()
+                if parallel:
+                    barrier = Barrier(len(devices))
+                    futures = [pool.submit(generate, device, barrier) for device in devices]
+                    batch = [future.result() for future in futures]
+                else:
+                    batch = [generate(device, None) for device in devices]
+                latencies.append(time.perf_counter() - start)
+                for device, sample in zip(devices, batch, strict=True):
+                    samples[device].append(sample)
+
+            all_samples = [sample for worker in samples.values() for sample in worker]
+            tokens = sum(sample.output_tokens for sample in all_samples)
+
+            def mean_ttft(worker: list[GenerationRun]) -> float | None:
+                values = [sample.ttft_s for sample in worker if sample.ttft_s is not None]
+                return statistics.mean(values) if values else None
+
+            total_latency = sum(latencies)
+            return BenchmarkResult(
+                device=label,
+                success=True,
+                load_time_s=sum(load_times[device] for device in samples),
+                ttft_s=mean_ttft(all_samples),
+                latency_s=statistics.mean(latencies),
+                output_tokens=round(tokens / runs),
+                tokens_per_s=tokens / total_latency,
+                runs=runs,
+                requests_per_s=len(all_samples) / total_latency,
+                worker_ttft_s={device: mean_ttft(worker) for device, worker in samples.items()},
+                worker_latency_s={
+                    device: statistics.mean(sample.latency_s for sample in worker)
+                    for device, worker in samples.items()
+                },
+            )
+
+        return [
+            *(measure([device] * len(pipes), parallel=False) for device in pipes),
+            measure(list(pipes), parallel=True),
+        ]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Benchmark OpenVINO GenAI device targets.")
     parser.add_argument(
@@ -242,6 +339,12 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument("--experimental", action="store_true", help="Include MULTI/HETERO targets")
+    parser.add_argument(
+        "--parallel",
+        action="store_true",
+        help="Compare concurrent requests on two or three direct devices against serial batches",
+    )
+    parser.add_argument("--npu-model", help="NPU-compatible model ID or path for --parallel")
     parser.add_argument(
         "--runs", type=int, default=3, help="Generation runs per device (default 3)"
     )
@@ -263,18 +366,33 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--runs must be at least 1")
     if args.max_new_tokens < 1:
         parser.error("--max-new-tokens must be at least 1")
+    if args.npu_model and not args.parallel:
+        parser.error("--npu-model requires --parallel")
 
     model_path = _resolve_model_path(args.model, args.models_file)
     if args.devices:
         devices = _split_device_targets(args.devices)
+    elif args.parallel:
+        devices = ["CPU", "GPU", "NPU"]
     else:
         devices = list(DEFAULT_DEVICES)
         if args.experimental:
             devices.extend(EXPERIMENTAL_DEVICES)
+    if args.parallel and (
+        args.experimental
+        or len(set(devices)) != len(devices)
+        or len(devices) < 2
+        or not set(devices) <= {"CPU", "GPU", "NPU"}
+    ):
+        parser.error("--parallel requires two or three direct targets from CPU, GPU and NPU")
+    if args.npu_model and "NPU" not in devices:
+        parser.error("--npu-model requires NPU in --devices")
 
     try:
         import openvino_genai as ov_genai
     except Exception as exc:  # noqa: BLE001 - keep this script importable in CI/dev
+        if args.parallel:
+            parser.exit(1, f"Parallel benchmark failed: openvino_genai import failed: {exc}\n")
         results = [
             BenchmarkResult(
                 device=device, success=False, error=f"openvino_genai import failed: {exc}"
@@ -289,22 +407,32 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     print(f"Model: {model_path}")
-    print(f"Prompt runs per device: {args.runs}")
+    run_label = "Batches per configuration" if args.parallel else "Prompt runs per device"
+    print(f"{run_label}: {args.runs}")
     print()
 
-    results = [
-        _benchmark_device(
-            ov_genai=ov_genai,
-            model_path=model_path,
-            device=device,
-            prompt=args.prompt,
-            runs=args.runs,
-            max_new_tokens=args.max_new_tokens,
-            max_prompt_len=args.max_prompt_len,
-            cache_dir=args.cache_dir,
-        )
-        for device in devices
-    ]
+    options = dict(
+        prompt=args.prompt,
+        runs=args.runs,
+        max_new_tokens=args.max_new_tokens,
+        max_prompt_len=args.max_prompt_len,
+        cache_dir=args.cache_dir,
+    )
+    if args.parallel:
+        models = dict.fromkeys(devices, model_path)
+        if args.npu_model:
+            models["NPU"] = _resolve_model_path(args.npu_model, args.models_file)
+            print(f"NPU model: {models['NPU']}")
+        print(f"{len(devices)} requests per batch; load and one warm-up per device excluded.")
+        try:
+            results = _benchmark_parallel(ov_genai, models, **options)
+        except (RuntimeError, ValueError) as exc:
+            parser.exit(1, f"Parallel benchmark failed: {exc}\n")
+    else:
+        results = [
+            _benchmark_device(ov_genai=ov_genai, model_path=model_path, device=device, **options)
+            for device in devices
+        ]
     _print_table(results)
 
     if args.json:

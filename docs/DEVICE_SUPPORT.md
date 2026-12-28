@@ -62,7 +62,7 @@ HETERO:GPU,CPU       MULTI:GPU,CPU  (deprecated, migrated to AUTO cumulative)
 |---|---|---|---|---|
 | `AUTO`, `AUTO:GPU,CPU` | Supported | Supported | Supported | Picks the first listed device that compiles; one device at a time. Chat gets `PERFORMANCE_HINT=LATENCY` (override with `performance_hint`). |
 | `AUTO:NPU,GPU,CPU` | Experimental | Unsupported | Supported | GenAI's NPU pipeline only runs for a direct `NPU` target (see facts). |
-| `AUTO:…` + `performance_hint: CUMULATIVE_THROUGHPUT` (and old `MULTI:…`) | Experimental, unsupported with NPU | Experimental, unsupported with NPU | Experimental | Copies the model to every member. InferBridge serves one request per model at a time, so single chats rarely get faster. |
+| `AUTO:…` + `performance_hint: CUMULATIVE_THROUGHPUT` (and old `MULTI:…`) | Unsupported with mixed CPU+GPU or NPU; experimental otherwise | Experimental, unsupported with NPU | Experimental | Copies the model to every member when supported. The AUTO plugin rejects stateful chat models in the mixed CPU+GPU pipeline. |
 | `HETERO:GPU,CPU` | Experimental | Experimental | Experimental | Splits layers across devices. Chat may add `model_distribution: "pipeline_parallel"` for a model that does not fit GPU memory. |
 | `HETERO:` with `NPU` | Unsupported | Unsupported | Unsupported | Not verified. |
 
@@ -97,7 +97,7 @@ Checked against the OpenVINO 2026 documentation, the OpenVINO / OpenVINO GenAI `
 
 7. **AUTO exclusions.** The 2026 AUTO guide documents `AUTO:-CPU` ("Excluding Devices from Device Candidate List"). In the `releases/2026/2` auto plugin, an exclusion-only list starts from every available device, drops the excluded ones and skips the plugin's block list (`NPU` and non-Intel GPUs), so exclusions never add the NPU. Sources: the AUTO guide above, <https://github.com/openvinotoolkit/openvino/blob/releases/2026/2/src/plugins/auto/src/plugin.cpp> and `plugin_config.cpp` (`device_block_list`).
 
-None of the combined modes has been benchmarked on Intel Core Ultra hardware yet. Use Benchmark Lab's **Compare combined modes** preset to measure them.
+See the [Core Ultra example](#core-ultra-example) for measured combined-mode results. Use Benchmark Lab's **Compare combined modes** preset to measure your own model.
 
 ## Several Resident Models and the NPU
 
@@ -108,6 +108,13 @@ InferBridge keeps one chat, one embedding and one reranker model loaded at the s
 - **Embedding and reranker models default to CPU.** The native app loads them on CPU unless you pick a GPU, and never sends an NPU device for them. They are small, and on CPU they leave the NPU or GPU to the chat model.
 - **Memory is estimated, not measured.** The preflight compares the hardware advisor's estimate for the new model with free RAM (keeping the larger of 2 GB or 15% in reserve before warning). GPU memory is only compared when the GPU reports its size. Watch memory after loading several models on a tight PC.
 - None of these combinations has been exercised on Intel NPU hardware yet.
+
+For mixed workloads, put chat on the fastest measured compatible device, then
+place embedding and reranking on other devices if that improves total throughput.
+Independent requests to different model IDs can overlap; requests to the same
+loaded model are serialized. This does not make one chat use all three devices.
+On integrated systems the processors can contend for memory bandwidth and power,
+so adding CPU or GPU work can also hurt chat latency.
 
 ## Hardware Benchmarking
 
@@ -141,5 +148,29 @@ DELETE /v1/benchmarks
 Results are saved under `benchmark/results/benchmarks.json` by default and that directory is gitignored. Set `OV_LLM_BENCHMARK_RESULTS` to move the JSON file.
 
 The recommendation score prefers successful runs, lower first-token latency, higher tokens/sec, lower total latency, and reasonable load time. Treat it as a practical local hint, not a hardware guarantee. `AUTO`, `MULTI`, and `HETERO` are routing modes; they are not guaranteed to beat a direct `CPU`, `GPU`, or `NPU` target for every model or prompt.
+
+Use the [concurrent-request benchmark](BENCHMARK_LAB.md#compare-concurrent-requests)
+to compare separate pipelines on direct devices against the same number of
+requests on a single device. It does not change the app's load policy.
+
+### Core Ultra example
+
+On a Windows 11 Core Ultra 7 265U (Intel Graphics and Intel AI Boost,
+OpenVINO and GenAI 2026.2.1), three warm 24-token requests on separate
+CPU, GPU and NPU pipelines completed at **1.08 requests/s**, compared with
+**0.35** in series on the NPU, **0.59** on the CPU and **0.80** on the GPU
+(three measured batches per configuration). The NPU used a separate
+compatible Qwen3 0.6B INT4 export. In a two-request test, CPU+GPU
+delivered **0.95 requests/s** versus **0.99** on GPU alone. A one-batch
+pilot also showed that all three were slightly slower than CPU alone that
+time. These are short standalone tests, not evidence that pooling makes
+an individual chat faster or improves power efficiency.
+
+In a separate two-run single-request probe, direct GPU achieved **20.39 tok/s**
+and `HETERO:GPU,CPU` achieved **21.23 tok/s**, but HETERO took **23.4 s** to
+load versus **5.1 s** for the GPU. `AUTO:GPU,CPU` achieved **15.96 tok/s**.
+Mixed CPU+GPU cumulative AUTO failed to compile: the AUTO plugin rejects
+the stateful pipeline used by GenAI on that configuration. The small HETERO
+throughput difference is not a reason to switch by default.
 
 In mock mode, benchmark results validate the server/UI flow only. Rerun on Windows with OpenVINO and converted model files for a real hardware recommendation. Ubuntu and Fedora remain experimental; validate CPU first, then test GPU/NPU only after OpenVINO lists those devices.

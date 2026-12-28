@@ -39,7 +39,7 @@ def test_benchmark_run_persists_latest_and_clear(tmp_path, monkeypatch):
             "/v1/benchmarks/run",
             json={
                 "model": MODEL_ID,
-                "devices": ["CPU", "AUTO"],
+                "devices": ["CPU", "AUTO", "MULTI:GPU,CPU"],
                 "prompt": "Say ok.",
                 "max_tokens": 8,
                 "runs": 1,
@@ -52,15 +52,15 @@ def test_benchmark_run_persists_latest_and_clear(tmp_path, monkeypatch):
         assert "not a general speed guarantee" in body["recommendation"]["caveat"]
 
         results = body["results"]
-        assert len(results) == 2
-        assert {row["requested_device"] for row in results} == {"CPU", "AUTO"}
+        assert len(results) == 3
+        assert {row["requested_device"] for row in results} == {"CPU", "AUTO", "MULTI:GPU,CPU"}
         for row in results:
             assert row["model_id"] == MODEL_ID
             assert row["success"] is True
             if row["requested_device"] == "CPU":
                 assert row["actual_device"] == "CPU"
             else:
-                assert row["actual_device"] in (None, row["requested_device"])
+                assert row["actual_device"] is None
             assert row["load_time_ms"] >= 0
             assert row["time_to_first_token_ms"] is not None
             assert row["total_latency_ms"] >= row["time_to_first_token_ms"]

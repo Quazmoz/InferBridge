@@ -8,7 +8,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from app import chat_format
+from app import chat_format, device_modes
 from app.engine_handoff_safety import count_tokens_with_current_engine, current_engine_lease
 from app.model_roles import is_generation_backend
 from runtime.openvino_engine import GenParams
@@ -115,9 +115,7 @@ class AutoBenchmarkRunnerMixin:
             display_tps = decode_tps if decode_tps is not None else tps
 
             run_id = f"auto-{datetime.now(UTC).strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:8]}"
-            actual_device = getattr(engine, "actual_device", None) or getattr(
-                engine, "device", device
-            )
+            actual_device = device_modes.actual_device(engine)
             result = {
                 "run_id": run_id,
                 "model_id": model_id,

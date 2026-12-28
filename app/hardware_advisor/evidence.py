@@ -127,6 +127,7 @@ def _compact_benchmark_evidence(row: Mapping[str, Any]) -> dict[str, Any]:
     """Keep advisor/status evidence small even when Benchmark Lab stores samples."""
 
     fields = (
+        "run_id",
         "model_id",
         "source_model",
         "backend",
@@ -196,6 +197,7 @@ class EvidenceMixin:
                 if not isinstance(result, dict) or result.get("success") is not True:
                     continue
                 row = dict(result)
+                row["run_id"] = run.get("run_id")
                 row["automatic"] = run.get("automatic") is True
                 row["synthetic"] = synthetic_run or result.get("synthetic") is True
                 row["hardware_fingerprint"] = run.get("hardware_fingerprint")

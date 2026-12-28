@@ -16,6 +16,7 @@ docs/DEVICE_SUPPORT.md, "Combined device modes"), not from guesswork:
   refused, and an NPU member in an AUTO priority list is only experimental.
 * Paged attention requires a single CPU, a single GPU or GPUs only; mixed CPU+GPU
   execution (HETERO:GPU,CPU, cumulative AUTO) falls back to GenAI's stateful backend.
+  AUTO cumulative throughput cannot compile that stateful backend.
 * AUTO's CPU startup acceleration is disabled for stateful models (every GenAI LLM),
   so it is not offered for chat.
 * HETERO supports ``MODEL_DISTRIBUTION_POLICY=PIPELINE_PARALLEL`` (a documented
@@ -230,6 +231,11 @@ def _classify(
             else "Splits the model's layers across devices; rarely faster for small models."
         )
     if mode == "auto_cumulative":
+        if kind == "chat" and cpu_gpu:
+            return UNSUPPORTED, (
+                "Mixed CPU and GPU chat uses a stateful GenAI pipeline, which AUTO cumulative "
+                "throughput cannot compile. Choose a direct device or try HETERO:GPU,CPU."
+            )
         detail = (
             " Mixed CPU and GPU execution also makes GenAI fall back from paged attention."
             if generative and cpu_gpu
@@ -523,6 +529,21 @@ def modes_report(
             "AUTO's CPU startup acceleration is disabled by OpenVINO for stateful LLMs.",
         ],
     }
+
+
+def actual_device(engine: object) -> str | None:
+    """Return one physical device for benchmark evidence, never a routing expression."""
+    executed = getattr(engine, "execution_devices", None)
+    if executed and getattr(engine, "execution_devices_source", None) == "openvino":
+        return executed[0] if len(executed) == 1 else None
+    device = getattr(engine, "actual_device", None) or getattr(engine, "device", None)
+    if not device:
+        return None
+    try:
+        parsed = device_check.parse_device_expression(device)
+    except device_check.DeviceValidationError:
+        return None
+    return parsed.normalized if parsed.kind in {"CPU", "GPU", "NPU"} else None
 
 
 def placement(device: str | None, engine: object = None) -> dict[str, Any]:

@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app import __version__, chat_format, model_registry
+from app import __version__, chat_format, device_modes, model_registry
 from app.config import BASE_DIR, Settings
 from app.model_manager import ModelManager
 from app.model_roles import is_generation_backend
@@ -453,7 +453,7 @@ async def benchmark_model_device(
         _emit_benchmark_progress(manager, f"{prefix} · finalizing")
         peak_process_ram_mb = memory_sampler.stop()
         aggregate = _aggregate_samples(samples)
-        actual_device = _reported_actual_device(engine, device)
+        actual_device = device_modes.actual_device(engine)
         _emit_benchmark_progress(manager, f"{prefix} · complete")
 
         return BenchmarkResult(
@@ -496,7 +496,7 @@ async def benchmark_model_device(
             model_id=model_id,
             **identity,
             requested_device=device,
-            actual_device=_reported_actual_device(engine, device) if engine else None,
+            actual_device=device_modes.actual_device(engine),
             load_time_ms=load_time_ms,
             time_to_first_token_ms=None,
             total_latency_ms=None,
@@ -561,7 +561,7 @@ async def certify_context_depth(
             beyond_rejected = True
         normalized_device = device_check.validate_device_expression(device)
         engine, _ = await manager.build_temporary_engine(model_id, normalized_device)
-        actual_device = _reported_actual_device(engine, normalized_device)
+        actual_device = device_modes.actual_device(engine)
         loop = asyncio.get_running_loop()
         prompt, prompt_tokens = await loop.run_in_executor(
             None, _build_exact_context_prompt, engine, requested_context
@@ -1162,22 +1162,6 @@ def _latency_for_ttft(result: dict[str, Any]) -> float:
     if value is None:
         value = result.get("total_latency_ms")
     return max(_positive(value), 1.0)
-
-
-def _reported_actual_device(engine: BaseEngine, requested_device: str) -> str | None:
-    actual = getattr(engine, "actual_device", None)
-    if actual:
-        return str(actual)
-    engine_device = getattr(engine, "device", None)
-    if not engine_device:
-        return None
-    try:
-        parsed = device_check.parse_device_expression(requested_device)
-    except device_check.DeviceValidationError:
-        return str(engine_device)
-    if parsed.kind in {"AUTO", "MULTI", "HETERO"}:
-        return None if str(engine_device) == requested_device else str(engine_device)
-    return str(engine_device)
 
 
 def _device_matches_request(requested_device: str, actual_device: str | None) -> bool:

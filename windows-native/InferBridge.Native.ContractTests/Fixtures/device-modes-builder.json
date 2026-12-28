@@ -49,8 +49,8 @@
     "experimental": true,
     "backends": {
      "chat": {
-      "support": "experimental",
-      "reason": "Runs copies of the model on every listed device for throughput. InferBridge serves one request at a time per model, so single chats rarely get faster. Mixed CPU and GPU execution also makes GenAI fall back from paged attention."
+      "support": "unsupported",
+      "reason": "Mixed CPU and GPU chat uses a stateful GenAI pipeline, which AUTO cumulative throughput cannot compile. Choose a direct device or try HETERO:GPU,CPU."
      },
      "vlm": {
       "support": "experimental",

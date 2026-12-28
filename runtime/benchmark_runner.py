@@ -10,6 +10,7 @@ import threading
 import time
 from typing import Any
 
+from app import device_modes
 from app.file_locks import path_lock
 from app.model_roles import is_generation_backend
 from runtime import benchmark_runner_core as _core, device_check
@@ -408,7 +409,7 @@ async def _benchmark_loaded_model_device(
         _core._emit_benchmark_progress(manager, f"{prefix} · finalizing")
         peak_process_ram_mb = memory_sampler.stop()
         aggregate = _core._aggregate_samples(samples)
-        actual_device = _core._reported_actual_device(engine, requested_device)
+        actual_device = device_modes.actual_device(engine)
         _core._emit_benchmark_progress(manager, f"{prefix} · complete")
         return _core.BenchmarkResult(
             run_id=run_id,
@@ -450,7 +451,7 @@ async def _benchmark_loaded_model_device(
             model_id=model_id,
             **identity,
             requested_device=device,
-            actual_device=_core._reported_actual_device(engine, device) if engine else None,
+            actual_device=device_modes.actual_device(engine),
             load_time_ms=None,
             time_to_first_token_ms=None,
             total_latency_ms=None,

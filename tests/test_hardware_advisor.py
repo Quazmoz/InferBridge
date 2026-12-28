@@ -113,6 +113,41 @@ def test_profiles_produce_distinct_model_recommendations(tmp_path, monkeypatch):
     assert quality["output_tokens"] <= large.max_output_tokens
 
 
+@pytest.mark.parametrize("same_run, expected", [(True, "CPU"), (False, "NPU")])
+def test_fastest_device_prefers_comparable_measured_speed(
+    tmp_path, monkeypatch, same_run, expected
+):
+    cfg = make_cfg("qwen2.5-0.5b-fp16", device="NPU")
+    advisor = make_advisor(tmp_path, {cfg.id: cfg})
+    snapshot = make_snapshot(devices=("CPU", "NPU"))
+    monkeypatch.setattr(advisor, "hardware_snapshot", lambda: snapshot)
+    rows = [
+        {
+            "model_id": cfg.id,
+            "source_model": cfg.source_model,
+            "backend": cfg.backend,
+            "weight_format": cfg.weight_format,
+            "requested_device": device,
+            "actual_device": device,
+            "success": True,
+            "decode_tokens_sec": speed,
+        }
+        for device, speed in [("CPU", 30), ("NPU", 14)]
+    ]
+    groups = [rows] if same_run else [[row] for row in rows]
+    for index, group in enumerate(groups):
+        advisor._append_run(
+            {
+                "run_id": f"comparison-{index}",
+                "hardware_fingerprint": snapshot["fingerprint"],
+                "results": group,
+            }
+        )
+
+    assert advisor.recommend_device(cfg, profile="fastest", snapshot=snapshot) == expected
+    assert advisor.recommend_device(cfg, profile="lowest-power", snapshot=snapshot) == "NPU"
+
+
 def test_auto_selection_uses_only_loaded_generation_models(tmp_path, monkeypatch):
     text = make_cfg("qwen2.5-1.5b-fp16", device="NPU")
     embedding = make_cfg(

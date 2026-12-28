@@ -64,6 +64,23 @@ class DeviceProfileMixin:
         runtime_estimate = self.estimate_model(cfg, device="CPU")["runtime_memory_gb"]
         gpu_total = self._gpu_total_gb(snapshot)
         precision = str(getattr(cfg, "weight_format", "fp16") or "fp16").lower()
+        benchmarks = {device: self._latest_benchmark(cfg.id, device) for device in candidates}
+        gpu_tight = bool(gpu_total and gpu_total < runtime_estimate * 0.75)
+
+        if profile == "fastest":
+            comparisons: dict[str, list[tuple[float, float, str]]] = {}
+            for device, row in benchmarks.items():
+                if not row or row.get("automatic") or (device == "GPU" and gpu_tight):
+                    continue
+                run_id = row.get("run_id")
+                speed = safe_float(row.get("decode_tokens_sec"))
+                ttft = safe_float(row.get("time_to_first_token_ms"))
+                if isinstance(run_id, str) and run_id and speed > 0 and math.isfinite(speed):
+                    latency = ttft if ttft > 0 and math.isfinite(ttft) else math.inf
+                    comparisons.setdefault(run_id, []).append((speed, -latency, device))
+            for comparison in comparisons.values():
+                if len(comparison) >= 2:
+                    return max(comparison)[2]
 
         def score(device: str) -> float:
             base = base_device(device)
@@ -92,11 +109,10 @@ class DeviceProfileMixin:
                 elif precision == "int8":
                     value -= 30
 
-            benchmark = self._latest_benchmark(cfg.id, device)
-            measured = self._benchmark_tokens_sec(benchmark)
+            measured = self._benchmark_tokens_sec(benchmarks[device])
             if measured is not None:
                 value += min(measured, 40.0)
-            if base == "GPU" and gpu_total and gpu_total < runtime_estimate * 0.75:
+            if base == "GPU" and gpu_tight:
                 value -= 35
             return value
 

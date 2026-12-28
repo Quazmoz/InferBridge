@@ -50,7 +50,8 @@ def test_plain_auto_never_includes_npu():
         ("AUTO:NPU,GPU,CPU", "chat", "experimental"),
         ("AUTO:NPU,GPU,CPU", "vlm", "unsupported"),
         ("AUTO:NPU,GPU,CPU", "embedding", "supported"),
-        ("MULTI:GPU,CPU", "chat", "experimental"),
+        ("MULTI:GPU,CPU", "chat", "unsupported"),
+        ("MULTI:GPU,CPU", "embedding", "experimental"),
         ("MULTI:NPU,GPU,CPU", "chat", "unsupported"),
         ("HETERO:GPU,CPU", "chat", "experimental"),
         ("HETERO:NPU,GPU,CPU", "chat", "unsupported"),
@@ -119,6 +120,7 @@ def test_execution_devices_probe_and_placement():
     pipe = SimpleNamespace(get_property=lambda name: ["GPU.0"])
     assert probe_execution_devices(pipe) == ["GPU.0"]
     engine = SimpleNamespace(execution_devices=["GPU.0"], execution_devices_source="openvino")
+    assert device_modes.actual_device(engine) == "GPU.0"
     assert device_modes.placement("AUTO", engine)["resolved_device"] == "AUTO \u2192 GPU.0"
     assert device_modes.placement("GPU", engine)["resolved_device"] == "GPU"
     assert model_slots._uses_npu("AUTO:NPU,GPU", engine) is False
@@ -179,7 +181,7 @@ def test_modes_endpoint_in_mock(client):
     assert hetero["support"] == "experimental"
     assert hetero["options"]["model_distribution"] == ["pipeline_parallel"]
     assert devices["HETERO:NPU,GPU,CPU"]["backends"]["chat"]["support"] == "unsupported"
-    assert devices["AUTO:GPU,CPU"]["cumulative_throughput"]["chat"]["support"] == "experimental"
+    assert devices["AUTO:GPU,CPU"]["cumulative_throughput"]["chat"]["support"] == "unsupported"
     assert body["execution_devices_reported"] is False
 
 
@@ -190,7 +192,15 @@ def test_load_validates_and_reports_resolved_device(client):
         "/v1/models/load", json={"model": CHAT, "device": "GPU", "performance_hint": "LATENCY"}
     )
     assert bad.status_code == 400
-    ok = client.post("/v1/models/load", json={"model": CHAT, "device": "MULTI:GPU,CPU"})
+    bad = client.post(
+        "/v1/models/load",
+        json={"model": CHAT, "device": "AUTO:GPU,CPU", "performance_hint": "CUMULATIVE_THROUGHPUT"},
+    )
+    assert bad.status_code == 400 and "stateful" in bad.json()["detail"]
+    ok = client.post(
+        "/v1/models/load",
+        json={"model": CHAT, "device": "MULTI:GPU,CPU", "allow_resource_risk": True},
+    )
     assert ok.status_code == 200, ok.text
     body = ok.json()
     assert body["device_mode"]["normalized"] == "AUTO:GPU,CPU"
@@ -220,6 +230,7 @@ def test_builder_modes_follow_the_load_rules():
     assert options["hetero_pipeline"]["model_distribution"] == "pipeline_parallel"
     assert all(row["experimental"] and row["summary"] for row in options.values())
     assert options["auto"]["backends"]["chat"]["support"] == "supported"
+    assert options["auto_cumulative"]["backends"]["chat"]["support"] == "unsupported"
     assert options["hetero_pipeline"]["backends"]["chat"]["support"] == "experimental"
     # Pipeline-parallel is a chat-only option; the endpoint says so instead of the client.
     assert options["hetero_pipeline"]["backends"]["embedding"]["support"] == "unsupported"
