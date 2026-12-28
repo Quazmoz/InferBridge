@@ -82,6 +82,23 @@ def test_compact_header_actions_close_without_losing_focus(
     assert _active_element_id(page) == "hf-search-input"
 
 
+def test_compact_header_keeps_model_library_import_reachable(
+    page: Page,
+    inferbridge_url: str,
+) -> None:
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.set_viewport_size({"width": 700, "height": 900})
+    page.goto(inferbridge_url, wait_until="networkidle")
+
+    assert errors == []
+    library = page.locator("#model-library-btn")
+    expect(library).to_be_visible()
+    library.click()
+    page.locator("#ml-import-converted").click()
+    expect(page.locator("#ml-import-panel")).to_be_visible()
+
+
 def test_crowded_header_selects_never_cover_neighboring_buttons(
     page: Page,
     inferbridge_url: str,

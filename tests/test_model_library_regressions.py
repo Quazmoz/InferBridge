@@ -366,6 +366,55 @@ def test_converted_import_rolls_back_files_when_catalog_save_fails(tmp_path, mon
     assert "rollback-model" not in manager.catalog
 
 
+def _nncf_int4_dir(path: Path, *, mode: str, group_size: int, ratio: float) -> Path:
+    _converted_dir(path)
+    (path / "openvino_model.xml").write_text(
+        "<net name='model' version='11'><rt_info><nncf><weight_compression>"
+        f'<group_size value="{group_size}" /><mode value="{mode}" />'
+        f'<ratio value="{ratio}" /></weight_compression></nncf></rt_info></net>',
+        encoding="utf-8",
+    )
+    # A profile copied from elsewhere must never be trusted.
+    (path / ".ovllm-load-profile.json").write_text("{}", encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize(
+    ("mode", "group_size", "ratio", "npu_allowed"),
+    [
+        ("int4_sym", -1, 1.0, True),
+        ("int4_sym", 128, 1.0, True),
+        # OpenVINO/Qwen3-0.6B-int4-ov: rejected by the NPU compiler on Core Ultra 7 265U.
+        ("int4_asym", 128, 0.8, False),
+    ],
+)
+def test_converted_int4_import_uses_ir_compression_metadata_for_npu_gate(
+    tmp_path, mode, group_size, ratio, npu_allowed
+):
+    from app import model_load_safety
+    from app.paths import packaged_resource_root
+
+    settings = _settings(tmp_path)
+    manager = ModelManager(settings)
+    service = ModelLibraryService(settings, manager)
+    source = _nncf_int4_dir(tmp_path / "source", mode=mode, group_size=group_size, ratio=ratio)
+    service.import_converted(
+        ConvertedModelImportRequest(
+            model_id="imported-int4",
+            name="Imported INT4",
+            source_path=str(source.resolve()),
+            weight_format="int4",
+        )
+    )
+    cfg = manager.catalog["imported-int4"]
+    base = packaged_resource_root()
+    if npu_allowed:
+        assert model_load_safety.safe_load_device(cfg, base, "NPU", available=["NPU"]) == "NPU"
+    else:
+        with pytest.raises(RuntimeError, match="verified NPU-compatible INT4 profile"):
+            model_load_safety.safe_load_device(cfg, base, "NPU", available=["CPU", "NPU"])
+
+
 def test_unregistered_managed_models_detects_only_safe_direct_openvino_dirs(tmp_path):
     settings = _settings(tmp_path)
     manager = ModelManager(settings)

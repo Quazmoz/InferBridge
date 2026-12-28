@@ -9,16 +9,23 @@ artifacts from reaching the native NPU compiler.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 from app import model_registry as registry
 from app.quantization_policy import npu_int4_group_size
 from runtime import device_check
+from runtime.model_artifacts import validate_openvino_model_dir
 
 LOAD_PROFILE_SCHEMA_VERSION = 1
 LOAD_PROFILE_FILENAME = ".ovllm-load-profile.json"
 _NPU_INT4_GROUP_SIZES = {-1, 128}
+_RT_INFO_TAIL_BYTES = 256 * 1024
+_NNCF_WEIGHT_COMPRESSION_RE = re.compile(
+    rb"<weight_compression>(.*?)</weight_compression>", re.DOTALL
+)
+_RT_VALUE_RE = re.compile(rb'<(\w+) value="([^"]*)"')
 
 
 def load_profile_path(cfg: registry.ModelConfig, base_dir: Path) -> Path:
@@ -143,6 +150,48 @@ def record_load_profile(
     temp = path.with_suffix(path.suffix + ".tmp")
     temp.write_text(json.dumps(marker, indent=2) + "\n", encoding="utf-8")
     temp.replace(path)
+
+
+def record_imported_load_profile(cfg: registry.ModelConfig, base_dir: Path) -> bool:
+    """Derive an imported IR's load profile from the settings NNCF recorded in it.
+
+    optimum-intel/NNCF write ``rt_info/nncf/weight_compression`` (mode, group_size,
+    ratio) at the end of the IR XML. Without that evidence the model stays NPU-blocked;
+    a profile copied in with the directory is never trusted.
+    """
+
+    invalidate_load_profile(cfg, base_dir)
+    if str(cfg.weight_format).lower() != "int4":
+        return False
+    ir_xml = validate_openvino_model_dir(cfg.abs_path(base_dir)).ir_xml
+    if ir_xml is None:
+        return False
+    try:
+        with ir_xml.open("rb") as stream:
+            # ponytail: rt_info is normally a few KB at the end of the IR; anything
+            # beyond this tail is treated as missing evidence (still NPU-blocked).
+            stream.seek(max(0, ir_xml.stat().st_size - _RT_INFO_TAIL_BYTES))
+            tail = stream.read()
+        section = _NNCF_WEIGHT_COMPRESSION_RE.search(tail)
+        if section is None:
+            return False
+        values = {k.decode(): v.decode() for k, v in _RT_VALUE_RE.findall(section.group(1))}
+        mode = values.get("mode", "").lower()
+        if not mode.startswith("int4"):
+            return False
+        group_size = int(values["group_size"])
+        ratio = float(values["ratio"])
+    except (OSError, KeyError, ValueError, UnicodeDecodeError):
+        return False
+    record_load_profile(
+        cfg,
+        base_dir,
+        weight_format="int4",
+        group_size=group_size,
+        ratio=ratio,
+        sym=mode == "int4_sym",
+    )
+    return True
 
 
 def _read_profile(cfg: registry.ModelConfig, base_dir: Path) -> dict[str, Any] | None:

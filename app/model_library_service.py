@@ -39,6 +39,7 @@ from app.model_library_schema import (
     safe_float,
     utc_now,
 )
+from app.model_load_safety import record_imported_load_profile
 from app.openai_api import ModelRegisterRequest
 from app.paths import packaged_resource_root
 from app.quantization_policy import npu_known_issue
@@ -911,6 +912,7 @@ class ModelLibraryService:
             }
             cfg = definition_to_config(definition, source)
             try:
+                record_imported_load_profile(cfg, packaged_resource_root())
                 user_ids = set(previous_user_ids)
                 user_ids.add(request.model_id)
                 self._write_user_ids(user_ids)
@@ -1000,6 +1002,7 @@ class ModelLibraryService:
                 }
                 cfg = definition_to_config(definition, target)
                 record_conversion_metadata(cfg, self.settings)
+                record_imported_load_profile(cfg, packaged_resource_root())
                 user_ids = set(previous_user_ids)
                 user_ids.add(request.model_id)
                 self._write_user_ids(user_ids)

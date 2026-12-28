@@ -151,7 +151,9 @@ class ModelManager:
             self.status_overrides[model_id]["recovery_actions"] = errors.load_recovery_actions(
                 code,
                 weight_format=cfg.weight_format,
-                has_source_model=bool(cfg.source_model),
+                # Imports without a Hugging Face source have nothing to reconvert from.
+                has_source_model=bool(cfg.source_model)
+                and not cfg.source_model.startswith("local-openvino:"),
                 available_devices=available,
                 device=device,
             )

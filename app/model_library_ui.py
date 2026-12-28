@@ -30,9 +30,12 @@ trigger.className = 'icon-btn';
 trigger.title = 'Open Model Library Evidence';
 trigger.setAttribute('aria-label', 'Open Model Library Evidence');
 trigger.innerHTML = icon;
+// The compact header overflow menu may already hold doctor-btn; only anchor on header children.
 header.insertBefore(
   trigger,
-  document.getElementById('doctor-btn') || document.getElementById('settings-toggle-btn')
+  ['doctor-btn', 'settings-toggle-btn']
+    .map(id => document.getElementById(id))
+    .find(el => el?.parentNode === header) || null
 );
 
 const quickImport = document.createElement('button');

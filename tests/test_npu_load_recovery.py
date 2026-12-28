@@ -254,6 +254,29 @@ def test_unverified_profile_recovery_does_not_require_a_driver_update() -> None:
     )
 
 
+def test_local_import_npu_rejection_never_offers_reconversion(tmp_path, monkeypatch) -> None:
+    settings = _settings(tmp_path)
+    catalog = json.loads(settings.models_file.read_text(encoding="utf-8"))
+    catalog["phi-4-mini-int4"]["source_model"] = "local-openvino:phi-4-mini-int4-ov"
+    settings.models_file.write_text(json.dumps(catalog), encoding="utf-8")
+
+    def reject(**_kwargs):
+        model_load_safety.safe_load_device(_cfg(), tmp_path, "NPU", available=["GPU", "NPU"])
+
+    monkeypatch.setattr("app.model_manager_core.create_engine", reject)
+    app = create_app(settings)
+    with TestClient(app) as client:
+        client.post("/v1/models/load", json={"model": "phi-4-mini-int4", "device": "NPU"})
+        entry = {}
+        for _ in range(100):
+            entry = app.state.manager.catalog_entry("phi-4-mini-int4")
+            if entry["status"] == "error":
+                break
+            time.sleep(0.05)
+        assert entry["error_code"] == errors.NPU_PROFILE_UNVERIFIED
+        assert [row["id"] for row in entry["recovery_actions"]] == ["load_gpu"]
+
+
 def test_model_rows_without_errors_keep_their_shape(tmp_path) -> None:
     app = create_app(_settings(tmp_path))
     with TestClient(app) as client:
