@@ -9,12 +9,15 @@ status: active
 src: agent
 touches:
   - app/hardware_advisor/auto_benchmark.py
+  - app/server.py
   - tests/test_model_unload_route.py
 ---
 
 ## Decided
 
 The post-load advisor benchmark only runs on an idle model. It checks the model lock, then takes it uncontended through `current_engine_lease` with no await between, re-checks before streaming and before counting, and otherwise skips until a later load. It never calls tokenizer methods outside the model lock.
+
+An idle model can still be held by the benchmark's own short run (about 1-2 s after a first load). `/v1/models/unload` waits for that `advisor-benchmark-<id>` task (bounded, 15 s) instead of returning 409. It does not cancel it, because cancelling a stream on NPU rebuilds the pipeline under the lock (`_recover_cancelled_npu_engine`).
 
 ## Tried and ruled out
 
