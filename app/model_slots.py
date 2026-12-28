@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from app import device_modes
+from app import device_modes, device_replicas
 from app.model_roles import ROLE_CHAT, ROLE_LABELS, ROLES, role_for_backend
 
 _INSTALL_FLAG = "_MODEL_SLOTS_INSTALLED"
@@ -161,7 +161,9 @@ def slot_snapshot(manager: Any) -> list[dict[str, Any]]:
                 manager.engines.get(model_id), "device", None
             )
             lock = manager.locks.get(model_id)
-            busy = bool(lock is not None and lock.locked())
+            busy = bool(lock is not None and lock.locked()) or device_replicas.any_replica_busy(
+                manager, model_id
+            )
             switching = _active(getattr(manager, "load_tasks", {}).get(model_id))
             row.update(
                 device=device,
@@ -171,6 +173,8 @@ def slot_snapshot(manager: Any) -> list[dict[str, Any]]:
                 memory_estimate_gib=_estimate_gib(manager, model_id, device),
                 **device_modes.placement(device, manager.engines.get(model_id)),
             )
+            if role == ROLE_CHAT:
+                row["replicas"] = device_replicas.status(manager, model_id)["replicas"]
         elif pending:
             row["status"] = "loading"
         rows.append(row)
@@ -225,6 +229,17 @@ def memory_plan(manager: Any, model_id: str, device: str | None) -> dict[str, An
         "message": None,
         "estimate_source": "advisor-estimate",
     }
+
+    npu_replica_owner = device_replicas.npu_replica_owner(manager)
+    if _uses_npu(target) and npu_replica_owner is not None:
+        plan["verdict"] = "warning" if _simulated(manager) else "refuse"
+        plan["npu_conflict"] = npu_replica_owner
+        plan["message"] = (
+            f"A replica of {_name(manager, npu_replica_owner)} is serving on the NPU. Remove "
+            "that NPU replica first (only one engine may use the Intel NPU), or load this "
+            "model on CPU or GPU."
+        )
+        return plan
 
     if not residents:
         # Single resident model: unchanged behavior (the advisor preflight still
@@ -377,6 +392,7 @@ def install_model_slots() -> None:
             def after_load(done: asyncio.Task) -> None:
                 if done.cancelled() or model_id not in self.engines:
                     return
+                device_replicas.schedule_reconcile(self, model_id)
                 enforcer = asyncio.get_running_loop().create_task(
                     _enforce_after_load(self, model_id)
                 )

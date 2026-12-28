@@ -111,10 +111,49 @@ InferBridge keeps one chat, one embedding and one reranker model loaded at the s
 
 For mixed workloads, put chat on the fastest measured compatible device, then
 place embedding and reranking on other devices if that improves total throughput.
-Independent requests to different model IDs can overlap; requests to the same
-loaded model are serialized. This does not make one chat use all three devices.
+Independent requests to different model IDs can overlap. Requests to the same
+loaded chat model run one at a time on its device unless you add
+[device replicas](#device-replicas-use-cpu-gpu-and-npu-together).
 On integrated systems the processors can contend for memory bandwidth and power,
 so adding CPU or GPU work can also hurt chat latency.
+
+## Device replicas: use CPU, GPU and NPU together
+
+One generation cannot be split across devices efficiently (mixed CPU+GPU
+cumulative AUTO rejects GenAI's stateful pipeline, and HETERO layer splitting
+was no faster in tests). Instead, InferBridge can load **extra copies of the
+resident chat model** on other devices and dispatch each request to the
+**fastest free copy**:
+
+```powershell
+# Chat model already loaded on, for example, the NPU
+curl -X POST http://127.0.0.1:8000/v1/models/replicas -H "Content-Type: application/json" `
+  -d '{"model": "qwen3-0.6b-int4", "devices": ["GPU", "CPU"]}'
+curl "http://127.0.0.1:8000/v1/models/replicas?model=qwen3-0.6b-int4"
+```
+
+- Copies build in the background. Requests keep flowing to the loaded engine
+  meanwhile; a copy whose `state` is `ready` starts taking work immediately.
+- Each request goes to the engine expected to finish it first: in-flight
+  remainder plus queued work plus one generation, using speeds learned from
+  real generations on each device (seeded from your latest benchmark). A
+  request waits for a busy fast device rather than starting on a much slower
+  free one, and spills to the slower device once the fast queue is long enough.
+  Measured speeds include contention, so the split adapts when devices slow
+  each other down. A lone request goes to the device measured fastest.
+- Gains are for **concurrent** requests (several users, agents or tools).
+  A single chat still runs on one device.
+- Device switches, context changes and NPU stream recovery rebuild the copies
+  for the new primary; unloading closes them, and is refused with `409` while
+  a copy is still generating. Targets last for the server session.
+- The same converted model is used on every device. To include the NPU, use
+  an NPU-compatible INT4 export (symmetric, ratio 1.0, group size 128 or -1);
+  such exports also run on CPU and GPU.
+- Only one engine may use the NPU. Copies are refused on the primary's own
+  device, on an NPU already in use, and when the memory estimate exceeds
+  free RAM. Refusals appear as `state: "error"` with a `message`.
+- Each copy uses about as much memory as the model itself, and on integrated
+  systems the devices share memory bandwidth and power.
 
 ## Hardware Benchmarking
 
@@ -172,5 +211,23 @@ load versus **5.1 s** for the GPU. `AUTO:GPU,CPU` achieved **15.96 tok/s**.
 Mixed CPU+GPU cumulative AUTO failed to compile: the AUTO plugin rejects
 the stateful pipeline used by GenAI on that configuration. The small HETERO
 throughput difference is not a reason to switch by default.
+
+Through the app server with [device replicas](#device-replicas-use-cpu-gpu-and-npu-together)
+(same machine, the NPU-compatible Qwen3 0.6B INT4 export on every device,
+3 concurrent clients each sending 3 chats of 96 tokens, one warm-up):
+
+| Chat model setup | Requests/s | Mean latency |
+|---|---|---|
+| NPU only | 0.113 | 23.8 s |
+| NPU + GPU replica | 0.319 | 8.9 s |
+| NPU + GPU + CPU replicas | 0.374 | 7.3 s |
+| GPU only | 0.272 | 9.7 s |
+| GPU + NPU replica | 0.277 | 10.0 s |
+| GPU + NPU + CPU replicas | 0.374 | 7.4 s |
+
+All three devices delivered 3.3× the NPU-only throughput and 1.4× the GPU-only
+throughput. With a GPU primary, the dispatcher learned that the NPU was slower
+than waiting for the GPU under contention and sent most overflow to the CPU.
+This is one short run on a 15 W laptop; thermal state changes the numbers.
 
 In mock mode, benchmark results validate the server/UI flow only. Rerun on Windows with OpenVINO and converted model files for a real hardware recommendation. Ubuntu and Fedora remain experimental; validate CPU first, then test GPU/NPU only after OpenVINO lists those devices.

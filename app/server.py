@@ -39,6 +39,7 @@ from app import (
     chat_format,
     context_configuration,
     device_modes,
+    device_replicas,
     errors,
     model_manager,
     model_slots,
@@ -69,6 +70,7 @@ from app.openai_api import (
     ModelDeleteRequest,
     ModelLoadRequest,
     ModelRegisterRequest,
+    ModelReplicasRequest,
     ModelUnloadRequest,
     UsageInfo,
 )
@@ -951,6 +953,29 @@ def create_app(settings: Settings) -> FastAPI:
             "model": entry,
             "slot": model_slots.model_role(manager, req.model),
         }
+
+    @app.get("/v1/models/replicas", dependencies=auth)
+    async def model_replicas_status(model: str = Query(min_length=1, max_length=128)):
+        """Extra devices serving one chat model in parallel, and their state."""
+        if model not in manager.catalog:
+            raise HTTPException(status_code=404, detail=f"Unknown model '{model}'")
+        return device_replicas.status(manager, model)
+
+    @app.post("/v1/models/replicas", dependencies=auth)
+    async def configure_model_replicas(req: ModelReplicasRequest):
+        """Serve a chat model on more devices so concurrent requests run in parallel."""
+        if req.model not in manager.catalog:
+            raise HTTPException(status_code=404, detail=f"Unknown model '{req.model}'")
+        if req.model in manager._context_changes:
+            raise HTTPException(status_code=409, detail="Context configuration is in progress.")
+        try:
+            targets = await asyncio.to_thread(
+                device_replicas.normalize_targets, manager, req.model, req.devices
+            )
+        except device_replicas.ReplicaConfigError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        device_replicas.set_targets(manager, req.model, targets)
+        return device_replicas.status(manager, req.model)
 
     @app.post("/v1/models/delete", dependencies=auth)
     async def delete_model(req: ModelDeleteRequest):

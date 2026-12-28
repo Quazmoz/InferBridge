@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from app import device_modes, errors, model_registry as registry
+from app import device_modes, device_replicas, errors, model_registry as registry
 from app.config import BASE_DIR, Settings
 from app.model_roles import is_generation_backend, kind_phrase
 from app.quantization_policy import npu_known_issue
@@ -292,7 +292,9 @@ class ModelManager:
         return self.locks.setdefault(model_id, asyncio.Lock())
 
     def any_busy(self) -> bool:
-        return any(lock.locked() for lock in self.locks.values())
+        return any(lock.locked() for lock in self.locks.values()) or (
+            device_replicas.any_replica_busy(self)
+        )
 
     def loading_count(self) -> int:
         return sum(
@@ -879,6 +881,7 @@ class ModelManager:
     # --- unload / delete ---------------------------------------------------
 
     def unload(self, model_id: str) -> bool:
+        device_replicas.discard_all(self, model_id)
         engine = self.engines.pop(model_id, None)
         self.locks.pop(model_id, None)
         self.devices.pop(model_id, None)
@@ -972,6 +975,7 @@ class ModelManager:
                 )
 
     async def shutdown(self) -> None:
+        await device_replicas.shutdown(self)
         for task in list(self.load_tasks.values()):
             if task and not task.done():
                 task.cancel()

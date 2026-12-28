@@ -201,6 +201,8 @@ Linux binaries require glibc 2.35 or newer; Alpine/musl is unsupported. Linux CP
 | `HETERO:GPU,CPU` | Experimental layer distribution. HETERO with NPU is unsupported. |
 | `AUTO:GPU,CPU` with cumulative throughput | Experimental model replication, not a guarantee of faster single-chat inference. Legacy MULTI choices migrate to cumulative AUTO. |
 
+To use CPU, GPU and NPU together for a chat model, add [device replicas](docs/DEVICE_SUPPORT.md#device-replicas-use-cpu-gpu-and-npu-together): extra copies on other devices, with each concurrent request sent to the copy expected to finish it first.
+
 Discover actual targets using System Doctor, `--check-devices` or `GET /v1/devices`. Use the device-combination builder or `GET /v1/devices/modes` for backend-specific capability checks. Device discovery, compilation and measured execution are distinct evidence levels.
 
 ### Context, memory and quantization
@@ -343,6 +345,7 @@ Compatibility depends on the selected model, API features, context budget, clien
 | POST | `/v1/embeddings` | Embedding generation |
 | POST | `/v1/rerank` | Local reranking (Cohere/Jina-style extension) |
 | GET | `/v1/models/slots` | Resident models and memory preflight |
+| GET / POST | `/v1/models/replicas` | Chat-model copies on other devices for concurrent requests |
 | POST | `/v1/chat/context-budget` | Prompt and output budget preflight |
 | GET / POST | `/v1/models/context` | Per-model context configuration |
 | GET | `/v1/devices`, `/v1/devices/modes` | Hardware and device-mode discovery |

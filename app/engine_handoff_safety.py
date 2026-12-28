@@ -9,9 +9,12 @@ never resume against an engine that has just been closed.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
+
+from app import device_replicas
 
 _INSTALL_FLAG = "_ENGINE_HANDOFF_SAFETY_INSTALLED"
 _CURRENT_MODEL_AVAILABLE_COPY = "The currently loaded model remains available…"
@@ -81,7 +84,26 @@ async def current_engine_lease(manager: Any, requested_engine: Any) -> AsyncIter
                 raise ModelNotLoaded(f"Model '{model_id}' is no longer loaded")
 
         current_lock = manager.get_lock(model_id)
-        await current_lock.acquire()
+        pool = (
+            device_replicas.dispatchable(manager, model_id, current_engine)
+            if model_id in manager.catalog
+            else []
+        )
+        if pool:
+            replica = await device_replicas.acquire_fastest_free(
+                manager, model_id, current_lock, pool
+            )
+            if replica is not None:
+                if not device_replicas.is_current(manager, model_id, replica):
+                    replica.lock.release()
+                    continue
+                try:
+                    yield replica.engine
+                finally:
+                    replica.lock.release()
+                return
+        else:
+            await current_lock.acquire()
 
         latest_engine = manager.engines.get(model_id)
         latest_lock = manager.get_lock(model_id)
@@ -127,6 +149,7 @@ def install_engine_handoff_safety() -> None:
         async with self._track_generation():
             loop = asyncio.get_running_loop()
             async with current_engine_lease(self, engine) as active_engine:
+                started = time.monotonic()
                 worker = loop.run_in_executor(
                     None,
                     active_engine.generate,
@@ -136,12 +159,20 @@ def install_engine_handoff_safety() -> None:
                 result, cancellation = await self._await_resilient_future(worker)
                 if cancellation is not None:
                     raise cancellation
+                device_replicas.record_generation(
+                    self,
+                    str(engine.model_id),
+                    active_engine,
+                    getattr(result, "completion_tokens", 0),
+                    time.monotonic() - started,
+                )
                 return result
 
     async def stream_with_current_engine(self, engine, prompt, params):
         async with self._track_generation():
             loop = asyncio.get_running_loop()
             async with current_engine_lease(self, engine) as active_engine:
+                started = time.monotonic()
                 worker = loop.run_in_executor(
                     None,
                     active_engine.stream,
@@ -151,6 +182,7 @@ def install_engine_handoff_safety() -> None:
                 handle, pending_cancellation = await self._await_resilient_future(worker)
                 completed = False
                 generation_failed = False
+                chunks = 0
                 try:
                     if pending_cancellation is not None:
                         raise pending_cancellation
@@ -159,10 +191,19 @@ def install_engine_handoff_safety() -> None:
                         if chunk is None:
                             completed = True
                             break
+                        chunks += 1
                         yield chunk
                     if handle.error is not None:
                         generation_failed = True
                         raise handle.error
+                    # Stream chunks approximate tokens; good enough to rank devices.
+                    device_replicas.record_generation(
+                        self,
+                        str(engine.model_id),
+                        active_engine,
+                        chunks,
+                        time.monotonic() - started,
+                    )
                 finally:
                     cleanup_cancellation = await self._finish_stream_handle(
                         active_engine,
@@ -227,7 +268,7 @@ def install_engine_handoff_safety() -> None:
             )
 
         lock = self.locks.get(model_id)
-        if lock is not None and lock.locked():
+        if (lock is not None and lock.locked()) or device_replicas.any_replica_busy(self, model_id):
             raise ModelBusyError(
                 f"Model '{model_id}' is serving or waiting on a request. "
                 "Wait for the request to finish before unloading it."

@@ -414,6 +414,13 @@ class ModelDeleteRequest(BaseModel):
     model: str
 
 
+class ModelReplicasRequest(BaseModel):
+    # Extra single devices (CPU, GPU, GPU.1, NPU) that also serve this chat model so
+    # concurrent requests run in parallel. An empty list removes every replica.
+    model: str = Field(min_length=1, max_length=128)
+    devices: list[str] = Field(default_factory=list, max_length=4)
+
+
 class ModelRegisterRequest(BaseModel):
     model_id: str = Field(
         min_length=1,

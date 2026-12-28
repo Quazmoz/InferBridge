@@ -109,7 +109,9 @@ mean time from each request's start to its first output (not including any
 serial queue wait). `--json` also records per-device TTFT and latency. Check `tokens` per
 batch: if outputs stop at different lengths, request throughput alone can be
 misleading. This tests standalone GenAI pipelines, not app-server overhead,
-power efficiency, or the speed of one chat.
+power efficiency, or the speed of one chat. To get the same pooling in the
+server, add [device replicas](DEVICE_SUPPORT.md#device-replicas-use-cpu-gpu-and-npu-together)
+to the loaded chat model.
 
 ## Metric definitions
 

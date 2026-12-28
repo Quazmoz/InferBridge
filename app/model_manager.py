@@ -19,6 +19,7 @@ from typing import Any
 
 from app import (
     context_configuration,
+    device_replicas,
     model_load_safety,
     model_manager_core as _core,
     model_registry as registry,
@@ -637,6 +638,9 @@ class ModelManager(_CoreModelManager):
 
         if not closed:
             model_id = engine.model_id
+            device_replicas.abandon_engine(
+                self, engine, "a cancelled generation did not stop within 30 seconds"
+            )
             if self.engines.get(model_id) is engine:
                 self.engines.pop(model_id, None)
                 self.devices.pop(model_id, None)
@@ -668,6 +672,13 @@ class ModelManager(_CoreModelManager):
         if self.force_mock or str(engine.device).split(".", 1)[0].upper() != "NPU":
             return None
         model_id = engine.model_id
+        if device_replicas.find(self, engine) is not None:
+            # The caller still holds the replica lock, so nothing else can use it.
+            retire = asyncio.ensure_future(
+                device_replicas.retire_engine(self, engine, "NPU stream was interrupted")
+            )
+            _, pending_cancellation = await self._await_resilient_future(retire)
+            return pending_cancellation
         if self.engines.get(model_id) is not engine:
             return None
         draft_model_path = getattr(engine, "_ovllm_draft_model_path", None)

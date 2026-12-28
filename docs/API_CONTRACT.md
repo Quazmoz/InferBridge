@@ -225,6 +225,8 @@ Response: `{"id", "object": "rerank", "model", "results": [{"index", "relevance_
 | `POST` | `/v1/models/convert` | Convert a catalog model in the background. |
 | `GET` | `/v1/models/slots` | Resident model per role, plus an optional memory preflight (`?model=&device=`). |
 | `POST` | `/v1/models/load` | Load a converted model on a selected device into its role's slot (`slot`, `allow_resource_risk`, `performance_hint`, `model_distribution`). |
+| `GET` | `/v1/models/replicas?model=` | Device replicas of a chat model: `primary_device`, `primary_served`, `primary_tokens_per_sec`, `targets`, `building`, and `replicas[]` rows (`device`, `state` `ready`/`busy`/`building`/`pending`/`waiting`/`error`, `served` generations, learned `tokens_per_sec`, `message`). |
+| `POST` | `/v1/models/replicas` | `{model, devices}` (at most 4 single devices, chat models only). Builds extra copies of the chat model on those devices in the background; each request goes to the copy expected to finish it first. `[]` removes them. `400` invalid device, `404` unknown model, `409` during a context change. See [Device replicas](DEVICE_SUPPORT.md#device-replicas-use-cpu-gpu-and-npu-together). |
 | `POST` | `/v1/models/unload` | Free a loaded engine by `model` or by `slot`. |
 | `POST` | `/v1/models/delete` | Delete an unloaded model's local IR directory. |
 | `GET` | `/v1/devices` | Return OpenVINO discovery and device suggestions. |
