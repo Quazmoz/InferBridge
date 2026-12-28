@@ -194,6 +194,24 @@ internal static class BackendContractTests
                 "advanced device targets were not filtered and labelled safely");
         }
 
+        // A real catalog makes /v1/system/status exceed 256 KiB; the hardware scan's
+        // loaded-device summary must still parse it or the device pickers stay disabled.
+        string largeStatus = "{\"device\":{\"default\":\"NPU\",\"loaded\":{\"model-a\":\"NPU\"}},\"models\":{\"available\":["
+            + string.Join(",", Enumerable.Range(0, 60).Select(index =>
+                "{\"id\":\"model-" + index + "\",\"notes\":\"" + new string('x', 5000) + "\"}"))
+            + "]}}";
+        Check(Encoding.UTF8.GetByteCount(largeStatus) > 256 * 1024, "large status fixture is too small");
+        var largeStatusTransport = new StubHandler((request, _) => Task.FromResult(
+            request.RequestUri!.AbsolutePath == "/v1/system/status"
+                ? Json(largeStatus)
+                : ValidResponse(request)));
+        using (var client = new BackendClient(largeStatusTransport, metadata))
+        {
+            string active = await client.GetRuntimeSummaryAsync(Key, CancellationToken.None);
+            Check(active.Contains("model-a → NPU", StringComparison.Ordinal),
+                "hardware scan rejected a realistically large system status");
+        }
+
         // Native operations reuse the authenticated verified engine; export is an
         // explicit POST and never receives private tray credentials.
         var operationsTransport = new StubHandler((request, _) =>

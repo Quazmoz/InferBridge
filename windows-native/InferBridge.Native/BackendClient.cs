@@ -966,8 +966,10 @@ internal sealed partial class BackendClient : IDisposable
         string? apiKey, CancellationToken cancellationToken)
     {
         string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken);
+        // The full status carries the model catalog and advisor (~290 KB with 50+ models),
+        // so a 256 KiB cap made every hardware scan fail and disabled the device pickers.
         using var document = await GetJsonAsync(origin + "/v1/system/status",
-            apiKey, cancellationToken, TimeSpan.FromSeconds(10));
+            apiKey, cancellationToken, TimeSpan.FromSeconds(10), MaximumChatBytes);
         var root = document.RootElement;
         if (!root.TryGetProperty("device", out var device)
             || device.ValueKind != JsonValueKind.Object

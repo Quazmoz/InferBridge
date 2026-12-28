@@ -53,6 +53,16 @@ def test_packaged_smoke_prints_redacted_tray_diagnostics_on_failure() -> None:
     assert '"desktop-instance.json"' in smoke
 
 
+def test_packaged_smoke_caches_tray_handle_for_windows_powershell_exit_code() -> None:
+    # build_dev_package.ps1 runs this under Windows PowerShell 5.1, where ExitCode is
+    # $null (so "-ne 0" fails a clean quit) unless Handle was read before exit.
+    smoke = (ROOT / "scripts" / "smoke_test_packaged.ps1").read_text(encoding="utf-8")
+    start = smoke.index("$Process = Start-Process -FilePath $Exe")
+    handle = smoke.index("$null = $Process.Handle")
+    first_exit_check = smoke.index("if ($Process.HasExited)")
+    assert start < handle < first_exit_check
+
+
 def test_packaged_smoke_selects_a_port_the_launcher_itself_accepts() -> None:
     # A pinned OV_LLM_PORT must be free on both 0.0.0.0 and 127.0.0.1 or the launcher
     # fails closed with "Configured port ... is unavailable" (headless exit 6). The

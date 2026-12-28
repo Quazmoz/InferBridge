@@ -173,6 +173,9 @@ try {
     if ($IsPortable) { $Arguments += "--portable" }
     $Process = Start-Process -FilePath $Exe -ArgumentList $Arguments -WorkingDirectory $Root -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $TrayStdout -RedirectStandardError $TrayStderr
+    # Windows PowerShell 5.1 reports an empty ExitCode for redirected -PassThru
+    # processes unless the handle is opened while the process is still running.
+    $null = $Process.Handle
 
     $MetadataPath = Join-Path $Data "desktop-instance.json"
     $Deadline = [DateTime]::UtcNow.AddSeconds(90)
