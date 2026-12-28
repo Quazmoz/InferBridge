@@ -4,8 +4,7 @@ updates:
     directory: "/"
     target-branch: "dev"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
       time: "06:00"
       timezone: "Etc/UTC"
     open-pull-requests-limit: 5
@@ -68,8 +67,7 @@ updates:
     directory: "/"
     target-branch: "dev"
     schedule:
-      interval: "weekly"
-      day: "monday"
+      interval: "monthly"
       time: "06:30"
       timezone: "Etc/UTC"
     open-pull-requests-limit: 5

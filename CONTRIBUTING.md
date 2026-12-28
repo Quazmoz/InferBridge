@@ -80,6 +80,23 @@ We use [pytest](https://docs.pytest.org/) for automated testing. Our test suite 
 
 All tests should be green before submitting a pull request.
 
+### Local CI first (saves GitHub Actions minutes)
+GitHub Actions only runs cheap checks on `dev` pushes; the full suites are local or manual.
+Run the same source gates as CI before every push:
+
+```powershell
+# JavaScript payloads, Ruff lint + format, PowerShell/shell syntax, full pytest (mock)
+.\.venv\Scripts\python.exe scripts\local_ci.py
+
+# Before promotion or for native/API/UI changes: + .NET contract tests, API contract, Chromium
+.\.venv\Scripts\python.exe scripts\local_ci.py --full
+```
+
+Extra arguments go to pytest (`scripts\local_ci.py -- -x tests\test_errors.py`). Manual
+workflows (`CI`, `Windows Python 3.12 source qualification` full pytest, the Linux install
+matrix in `Linux development distribution`, packaged smoke) are for promotion evidence or
+platforms you cannot run locally; dispatch them deliberately, not per commit.
+
 ### Changing the browser UI
 The browser client has no Node toolchain: it is `web/index.html` plus CSS/JavaScript payloads
 declared in `app/*_ui.py` modules and composed by `app/ui_composition.py`. Read

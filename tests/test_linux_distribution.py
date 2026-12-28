@@ -27,6 +27,7 @@ desktop = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(desktop)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="symlinks need Windows Developer Mode/admin")
 def test_managed_interpreter_ignores_uv_minor_version_alias(tmp_path):
     runtime = tmp_path / f"cpython-{PYTHON}-linux-x86_64-gnu"
     runtime.mkdir()

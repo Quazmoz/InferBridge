@@ -73,7 +73,8 @@ passed Windows hardware certification.
 | Engine shutdown and upgrade | `EngineLauncher.cs`, `MainWindow.xaml.cs`, `packaging/installer.iss` | Source-inspected; upgrade with persisted models/settings not observed |
 
 GitHub's [`python312-windows.yml`](../.github/workflows/python312-windows.yml)
-builds the native WinUI source on `dev` and runs the .NET contract harness;
+builds the native WinUI source on `dev` pushes that touch native/MSIX sources and runs
+the .NET contract harness (locally: `python scripts/local_ci.py --full`);
 the manually queued [Azure DevOps pipeline](../azure-pipelines.yml) builds
 installer, portable and MSIX evaluation candidates with bundled engines.
 The installed MSIX smoke test and Windows certification kit remain available

@@ -1,3 +1,6 @@
+# Pushes to dev build, qualify (Ubuntu 22.04) and publish the development downloads.
+# The distro install/upgrade matrix and real CPU probe run only on manual dispatch
+# to keep per-push Actions minutes small; dispatch it before promoting Linux changes.
 name: Linux development distribution
 
 on:
@@ -61,10 +64,12 @@ jobs:
       - name: Build .deb and .rpm, SPDX SBOM and SHA256SUMS from the qualified archive
         run: |
           python scripts/build_linux_packages.py --archive dist/linux/*-portable.tar.gz --output dist/linux --finalize
-          # Same payload, lower package version: lets install jobs exercise a real package upgrade.
-          python scripts/build_linux_packages.py --archive dist/linux/*-portable.tar.gz --output build/linux/upgrade-fixtures --version-override 1.1.0
           cd dist/linux && sha256sum -c *-linux-SHA256SUMS.txt && ls -l && cd ../..
           python scripts/verify_linux_release.py --directory dist/linux --version "$(python -c 'from app.version import __version__; print(__version__)')" --commit "$GITHUB_SHA"
+      - name: Build package upgrade fixtures (manual install qualification only)
+        if: github.event_name == 'workflow_dispatch'
+        # Same payload, lower package version: lets install jobs exercise a real package upgrade.
+        run: python scripts/build_linux_packages.py --archive dist/linux/*-portable.tar.gz --output build/linux/upgrade-fixtures --version-override 1.1.0
       - name: Upload development downloads
         uses: actions/upload-artifact@v7
         with:
@@ -83,6 +88,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Upload package upgrade fixtures
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v7
         with:
           name: linux-upgrade-fixtures
@@ -92,6 +98,7 @@ jobs:
 
   ubuntu24:
     needs: build
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -133,6 +140,7 @@ jobs:
 
   fedora:
     needs: build
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     container: fedora:44
     timeout-minutes: 20
@@ -159,6 +167,7 @@ jobs:
   packages-vm:
     name: .deb on ${{ matrix.os }} (fresh user, upgrade, systemd --user, uninstall)
     needs: build
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -189,6 +198,7 @@ jobs:
   packages-container:
     name: ${{ matrix.format }} on ${{ matrix.image }} (minimal image, fresh user)
     needs: build
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -235,6 +245,7 @@ jobs:
 
   cpu-probe:
     needs: build
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:

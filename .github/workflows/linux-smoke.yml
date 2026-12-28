@@ -47,9 +47,13 @@ jobs:
     name: Linux launcher and API (${{ matrix.os }}, Python ${{ matrix.python-version }})
     strategy:
       fail-fast: false
+      # Two legs still cover both Ubuntu LTS images and both Python minors.
       matrix:
-        os: [ubuntu-22.04, ubuntu-24.04]
-        python-version: ['3.11', '3.12']
+        include:
+          - os: ubuntu-22.04
+            python-version: '3.11'
+          - os: ubuntu-24.04
+            python-version: '3.12'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:

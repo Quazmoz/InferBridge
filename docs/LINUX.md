@@ -298,7 +298,9 @@ For development from a source checkout (Python 3.11+ virtual environment) see
 ### Qualification
 
 Every `dev` push runs [Linux source smoke](https://github.com/Quazmoz/InferBridge/actions/workflows/linux-smoke.yml)
-and the [Linux distribution workflow](https://github.com/Quazmoz/InferBridge/actions/workflows/linux-distribution.yml):
+and builds the archive and packages in the [Linux distribution workflow](https://github.com/Quazmoz/InferBridge/actions/workflows/linux-distribution.yml)
+(Ubuntu 22.04 archive qualification only). The distro install, upgrade and real-CPU rows
+below run when that workflow is dispatched manually; dispatch it before promoting Linux changes:
 
 | Check | Where |
 |---|---|

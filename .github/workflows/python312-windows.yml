@@ -1,5 +1,7 @@
 # Windows/Python 3.12 source qualification only.
 # Azure DevOps remains the sole manually queued packaged Windows release path.
+# Pushes run only for native/MSIX changes, and the full pytest job is manual: the
+# Windows Python 3.12 suite runs locally first (python scripts/local_ci.py).
 name: Windows Python 3.12 source qualification
 
 on:
@@ -8,14 +10,11 @@ on:
     paths:
       - '.github/workflows/python312-windows.yml'
       - 'azure-pipelines.yml'
-      - 'pyproject.toml'
-      - 'requirements/release.txt'
-      - 'requirements-dev.txt'
-      - 'app/**'
       - 'packaging/msix/**'
-      - 'runtime/**'
-      - 'scripts/**'
-      - 'tests/**'
+      - 'scripts/build_msix.ps1'
+      - 'scripts/inspect_store_crash.ps1'
+      - 'scripts/select_azure_artifacts.py'
+      - 'scripts/smoke_test_msix.ps1'
       - 'windows-native/**'
   workflow_dispatch:
 
@@ -74,6 +73,7 @@ jobs:
   windows-python312-release-deps:
     name: Python 3.12 x64 / pinned release environment / full pytest
     needs: windows-python312
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-2022
     timeout-minutes: 60
     steps:

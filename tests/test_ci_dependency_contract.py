@@ -58,6 +58,25 @@ def test_github_hosted_build_workflows_are_retired() -> None:
         assert "\n  pull_request:" not in workflow
 
 
+def test_push_triggered_workflows_keep_heavy_jobs_manual() -> None:
+    # Full suites run locally (scripts/local_ci.py); pushes only pay for cheap checks.
+    windows = _read(".github/workflows/python312-windows.yml")
+    triggers = windows.split("\n  workflow_dispatch:", 1)[0]
+    assert "'app/**'" not in triggers and "'tests/**'" not in triggers
+    assert "'windows-native/**'" in triggers
+    full_pytest = windows.split("windows-python312-release-deps:", 1)[1].split("steps:", 1)[0]
+    assert "if: github.event_name == 'workflow_dispatch'" in full_pytest
+
+    linux = _read(".github/workflows/linux-distribution.yml")
+    for job in ("ubuntu24", "fedora", "packages-vm", "packages-container", "cpu-probe"):
+        header = linux.split(f"\n  {job}:\n", 1)[1].split("steps:", 1)[0]
+        assert "if: github.event_name == 'workflow_dispatch'" in header, job
+
+    smoke = _read(".github/workflows/linux-smoke.yml")
+    assert smoke.count("- os: ubuntu-") == 2
+    assert "windows-harness-syntax:" not in _read(".github/workflows/ci.yml")
+
+
 def test_manual_azure_build_keeps_native_and_python_qualification() -> None:
     pipeline = _read("azure-pipelines.yml")
     builder = _read("scripts/build_release.ps1")
