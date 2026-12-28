@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
@@ -169,6 +171,42 @@ def test_msix_smoke_does_not_replace_an_existing_package():
     assert script.index(preflight) < script.index("New-SelfSignedCertificate")
     assert script.index(preflight) < script.index("Add-AppxPackage -Path $Signed")
     assert "the smoke test will not replace an existing package" in script
+
+
+def test_msix_smoke_rejects_reused_evidence_directory(tmp_path):
+    powershell = shutil.which("powershell.exe")
+    if not powershell:
+        pytest.skip("The installed MSIX smoke script requires Windows PowerShell.")
+
+    package = tmp_path / "candidate.msix"
+    package.touch()
+    evidence = tmp_path / "evidence"
+    evidence.mkdir()
+    previous_report = evidence / "wack-report.xml"
+    previous_result = "<REPORT><OVERALL_RESULT>PASS</OVERALL_RESULT></REPORT>"
+    previous_report.write_text(previous_result, encoding="ascii")
+    result = subprocess.run(
+        [
+            powershell,
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            str(ROOT / "scripts" / "smoke_test_msix.ps1"),
+            "-Package",
+            str(package),
+            "-EvidenceDirectory",
+            str(evidence),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "Evidence directory must be empty" in result.stderr, result.stderr
+    assert previous_report.read_text(encoding="ascii") == previous_result
 
 
 def test_msix_smoke_verifies_process_start_and_wack_cleanup():

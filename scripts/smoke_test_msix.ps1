@@ -28,6 +28,13 @@ $StoreDataRoot = Join-Path $env:USERPROFILE "InferBridgeStoreData"
 if ($RequireFreshProfile -and (Test-Path -LiteralPath $StoreDataRoot)) {
     throw "A fresh-profile Store test requires no existing InferBridgeStoreData. Use a new Windows test account; this test never deletes existing user data."
 }
+if (-not $EvidenceDirectory) {
+    $EvidenceDirectory = Join-Path (Get-Location).Path ("artifacts\msix-smoke-" + [guid]::NewGuid().ToString("N"))
+}
+if ((Test-Path -LiteralPath $EvidenceDirectory -PathType Container) -and
+    (Get-ChildItem -LiteralPath $EvidenceDirectory -Force | Select-Object -First 1)) {
+    throw "Evidence directory must be empty; use a new directory for each MSIX smoke test."
+}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $Archive = [IO.Compression.ZipFile]::OpenRead($Package)
 try {
@@ -50,9 +57,6 @@ Write-Host "Package $IdentityName, entrypoint $Entrypoint"
 # Keep evidence for review, but delete the temporary signed package and test
 # certificate afterward. A multi-GB MSIX must not be left in the temp folder.
 $Work = Join-Path ([IO.Path]::GetTempPath()) ("InferBridge-msix-smoke-" + [guid]::NewGuid().ToString("N"))
-if (-not $EvidenceDirectory) {
-    $EvidenceDirectory = Join-Path (Get-Location).Path ("artifacts\msix-smoke-" + [guid]::NewGuid().ToString("N"))
-}
 New-Item $EvidenceDirectory -ItemType Directory -Force | Out-Null
 $EvidenceDirectory = (Resolve-Path $EvidenceDirectory).Path  # appcert.exe needs absolute paths
 New-Item $Work -ItemType Directory -Force | Out-Null
@@ -155,7 +159,10 @@ try {
         -FriendlyName "InferBridge MSIX smoke test (temporary)" -CertStoreLocation Cert:\CurrentUser\My `
         -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.3", "2.5.29.19={text}")
     $Signed = Join-Path $Work "InferBridge-smoke-signed.msix"
-    Copy-Item $Package $Signed
+    Copy-Item -LiteralPath $Package -Destination $Signed
+    $PackageHash = (Get-FileHash -LiteralPath $Signed -Algorithm SHA256).Hash
+    Set-Content -LiteralPath (Join-Path $EvidenceDirectory "unsigned-msix-sha256.txt") -Value $PackageHash -Encoding ascii
+    Write-Host "Unsigned candidate SHA-256: $PackageHash"
     & $SignTool.FullName sign /fd SHA256 /sha1 $Certificate.Thumbprint /s My $Signed | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "signtool failed to sign the smoke-test copy." }
     $CerFile = Join-Path $Work "smoke.cer"
@@ -281,7 +288,9 @@ try {
         # reinstalls it. It must never leave an installed test package behind.
         $Report = Join-Path $EvidenceDirectory "wack-report.xml"
         & $AppCert reset | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "appcert reset failed with exit code $LASTEXITCODE." }
         & $AppCert test -appxpackagepath $Signed -reportoutputpath $Report | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "appcert test failed with exit code $LASTEXITCODE." }
         if (-not (Test-Path $Report)) { throw "The certification kit produced no report." }
         [xml]$Results = Get-Content $Report -Raw
         $Failed = @($Results.SelectNodes("//TEST[RESULT='FAIL']") | ForEach-Object { $_.NAME })

@@ -61,6 +61,9 @@ The MSIX version is `<major>.<minor>.<patch>.0`; the Store reserves the fourth f
    `%USERPROFILE%\InferBridgeStoreData` (it never deletes user data).
    Add `-RunCertificationKit` to execute WACK and review the evidence;
    the script also removes its test installation if WACK registers it again.
+   Use a new or empty evidence directory for each run. Match the recorded
+   `unsigned-msix-sha256.txt` to the Azure checksum and retain it with the
+   Azure build's source commit, smoke evidence, and WACK report.
 4. Only after a candidate passes installation and certification, upload the
    unsigned Store package through Partner Center. Complete the listing,
    age rating, and privacy policy URL; explain that first model download
@@ -219,10 +222,15 @@ failed as in earlier evidence: *Archive files usage* (scikit-learn's bundled `.g
 sample and test data) and *Blocked executables* (process-launch references in
 setuptools launchers, OpenVINO and Windows App SDK binaries).
 
-**Still required before resubmitting:** a stable version (this was `1.1.1-dev.1`), the
-Azure-built candidate itself put through the same installed smoke test and WACK, and
-the manual Windows 11 checks at the end of this page (first model download and chat,
-keyboard and Narrator, scaling). That run was on Windows Server 2022, not Windows 11.
+The same installed smoke test and WACK passed for a GitHub Actions evaluation
+build of `1.1.2` ([run 50864364350](https://github.com/Quazmoz/InferBridge/actions/runs/50864364350),
+source `7f896ee`), with the same two optional findings. Both runs used Windows
+Server 2022, not Windows 11, and neither qualified the exact Azure artifact.
+
+**Still required before resubmitting:** put the exact Azure-built stable
+candidate through installed smoke and WACK, and complete the manual Windows 11
+checks at the end of this page (first model download and chat, keyboard and
+Narrator, scaling).
 
 On a Windows machine, extract the Microsoft ZIP and inspect the actual event log:
 

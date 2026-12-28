@@ -166,7 +166,7 @@ jobs:
           & ./scripts/build_msix.ps1 -Version $version -DistributionPath 'dist\InferBridge' -OutputDirectory 'artifacts/msix-candidate' `
             -IdentityName 'QuinnFavo.InferBridge' -Publisher 'CN=CAC9A06A-996E-4DC7-9079-45803515E811' -PublisherDisplayName 'Quinn Favo' -Python python
           $package = (Get-ChildItem artifacts/msix-candidate/*.msix | Select-Object -First 1).FullName
-          ./scripts/smoke_test_msix.ps1 -Package $package -EvidenceDirectory artifacts/msix-smoke -RunCertificationKit
+          ./scripts/smoke_test_msix.ps1 -Package $package -EvidenceDirectory artifacts/msix-smoke -RequireFreshProfile -RunCertificationKit
 
       - name: Upload Store MSIX smoke and certification evidence
         if: ${{ always() && inputs.store_msix }}
