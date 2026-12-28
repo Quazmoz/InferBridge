@@ -931,6 +931,10 @@ def create_app(settings: Settings) -> FastAPI:
                 )
         if req.model not in manager.catalog:
             raise HTTPException(status_code=404, detail=f"Unknown model '{req.model}'")
+        lock = manager.locks.get(req.model)
+        advisor = getattr(manager, "advisor", None)
+        if advisor is not None and lock and lock.locked():
+            await advisor.wait_for_auto_benchmark(req.model, timeout=15.0)
         if req.model in manager._context_changes:
             raise HTTPException(status_code=409, detail="Context configuration is in progress.")
         if req.model not in manager.engines:

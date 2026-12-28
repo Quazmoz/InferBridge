@@ -41,6 +41,17 @@ class AutoBenchmarkRunnerMixin:
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
+    async def wait_for_auto_benchmark(self, model_id: str, *, timeout: float) -> None:
+        """Let an in-flight post-load benchmark finish instead of refusing an Eject.
+
+        It is at most a few dozen tokens; cancelling it instead would force an NPU
+        pipeline rebuild under the model lock, which is slower than waiting.
+        """
+        name = f"advisor-benchmark-{model_id}"
+        tasks = [task for task in self._tasks if task.get_name() == name and not task.done()]
+        if tasks:
+            await asyncio.wait(tasks, timeout=timeout)
+
     async def _run_auto_benchmark(
         self,
         manager: Any,

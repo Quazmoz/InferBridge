@@ -109,6 +109,31 @@ def test_unload_is_refused_while_a_generation_holds_the_model(client):
     assert client.post("/v1/models/unload", json={"model": MODEL_ID}).status_code == 200
 
 
+def test_unload_waits_for_the_post_load_benchmark_instead_of_refusing(client):
+    """Packaged repro: Eject about a second after a CPU load hit the automatic
+    advisor benchmark holding the model lock and was refused 'is busy'."""
+
+    _load(client)
+    manager = client.app.state.manager
+
+    async def benchmark_holds_the_model():
+        lock = manager.get_lock(MODEL_ID)
+        await lock.acquire()
+
+        async def finish():
+            await asyncio.sleep(0.5)
+            lock.release()
+
+        task = asyncio.create_task(finish(), name=f"advisor-benchmark-{MODEL_ID}")
+        manager.advisor._tasks.add(task)
+        task.add_done_callback(manager.advisor._tasks.discard)
+
+    client.portal.call(benchmark_holds_the_model)
+    response = client.post("/v1/models/unload", json={"model": MODEL_ID})
+    assert response.status_code == 200, response.text
+    assert MODEL_ID not in manager.engines
+
+
 def test_reload_after_unload_is_an_explicit_request(client):
     """Unloading never schedules a reload; only a new load request brings it back."""
 
