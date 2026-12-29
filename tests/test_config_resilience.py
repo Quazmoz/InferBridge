@@ -38,3 +38,10 @@ def test_int_env_enforces_optional_bounds(monkeypatch):
 def test_device_env_uses_default_for_blank(monkeypatch):
     monkeypatch.setenv("DEVICE", " ")
     assert _device_env("DEVICE", "CPU") == "CPU"
+
+
+def test_metrics_enabled_defaults_on_and_can_be_disabled(monkeypatch):
+    monkeypatch.delenv("OV_LLM_METRICS_ENABLED", raising=False)
+    assert Settings.from_env().metrics_enabled is True
+    monkeypatch.setenv("OV_LLM_METRICS_ENABLED", "false")
+    assert Settings.from_env().metrics_enabled is False

@@ -184,6 +184,26 @@ def test_chat_is_forwarded_to_the_peer_that_has_the_model(nodes):
     assert learned.ttft_s is not None
 
 
+def test_anthropic_messages_are_forwarded_to_the_peer_that_has_the_model(nodes):
+    hub, peer, _ = nodes
+    paired = _pair(hub, peer)
+    _load_on_peer(hub, paired["id"])
+
+    response = hub.post(
+        "/v1/messages",
+        json={
+            "model": CHAT,
+            "messages": [{"role": "user", "content": "Say hello."}],
+            "max_tokens": 16,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.headers[cluster.NODE_HEADER] == paired["name"]
+    assert response.json()["type"] == "message"
+    assert response.json()["content"][0]["type"] == "text"
+
+
 def test_unreachable_peer_falls_back_to_local_and_loop_guard_holds(nodes):
     hub, peer, bridge = nodes
     paired = _pair(hub, peer)

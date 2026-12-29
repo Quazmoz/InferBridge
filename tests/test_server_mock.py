@@ -411,6 +411,86 @@ def test_chat_completion_streaming(client):
     assert '"usage"' in body
 
 
+def test_anthropic_messages_response_and_stream_order(client):
+    _load_and_wait(client)
+    body = {
+        "model": MODEL_ID,
+        "messages": [{"role": "user", "content": "Say hello."}],
+        "max_tokens": 24,
+    }
+    response = client.post("/v1/messages", json=body)
+    assert response.status_code == 200, response.text
+    message = response.json()
+    assert message["type"] == "message"
+    assert message["role"] == "assistant"
+    assert message["content"][0]["type"] == "text"
+    assert message["usage"]["input_tokens"] > 0
+
+    with client.stream("POST", "/v1/messages", json={**body, "stream": True}) as streamed:
+        assert streamed.status_code == 200
+        events = [
+            line.removeprefix("event: ")
+            for line in streamed.iter_lines()
+            if line.startswith("event: ")
+        ]
+    assert events[0] == "message_start"
+    assert events.index("content_block_start") < events.index("content_block_delta")
+    assert events.index("content_block_stop") < events.index("message_delta")
+    assert events[-1] == "message_stop"
+
+
+def test_anthropic_messages_accepts_x_api_key(authed_client):
+    payload = {
+        "model": "not-loaded",
+        "messages": [{"role": "user", "content": "Hello."}],
+        "max_tokens": 8,
+    }
+    rejected = authed_client.post("/v1/messages", json=payload, headers={"x-api-key": "wrong"})
+    accepted = authed_client.post(
+        "/v1/messages", json=payload, headers={"x-api-key": "sk-secret-key"}
+    )
+    conflicting = authed_client.post(
+        "/v1/messages",
+        json=payload,
+        headers={
+            "x-api-key": "sk-secret-key",
+            "Authorization": "Bearer different-key",
+        },
+    )
+    assert rejected.status_code == 401
+    assert accepted.status_code == 404
+    assert conflicting.status_code == 401
+
+
+def test_metrics_prometheus_format_and_auth(client, authed_client):
+    _load_and_wait(client)
+    response = client.post(
+        "/v1/chat/completions",
+        json={"model": MODEL_ID, "messages": [{"role": "user", "content": "Count me."}]},
+    )
+    assert response.status_code == 200
+    metrics = client.get("/metrics")
+    assert metrics.status_code == 200
+    assert "# TYPE inferbridge_requests_total counter" in metrics.text
+    assert f'inferbridge_requests_total{{model="{MODEL_ID}"}} 1' in metrics.text
+    assert authed_client.get("/metrics").status_code == 401
+    assert (
+        authed_client.get("/metrics", headers={"Authorization": "Bearer sk-secret-key"}).status_code
+        == 200
+    )
+
+
+def test_metrics_endpoint_can_be_disabled():
+    settings = Settings(
+        models_file=BASE_DIR / "models.json",
+        models_dir=BASE_DIR / "models" / "openvino",
+        force_mock=True,
+        metrics_enabled=False,
+    )
+    with TestClient(create_app(settings)) as disabled:
+        assert disabled.get("/metrics").status_code == 404
+
+
 def test_responses_non_streaming(client):
     _load_and_wait(client)
     resp = client.post(

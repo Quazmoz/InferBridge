@@ -118,6 +118,16 @@ Tool calling is implemented with a prompt and parser shim because OpenVINO GenAI
 
 Dynamic LoRA and speculative decoding depend on the installed OpenVINO GenAI version and compatible model artifacts. They are API-supported but require separate real-runtime validation for each adapter or draft-model combination.
 
+### `POST /v1/messages` (Anthropic-compatible subset)
+
+Accepts `model`, `max_tokens`, `messages`, optional `system`, `temperature`, `top_p`, `stop_sequences`, `stream`, `tools` and `tool_choice`. Text and base64 PNG/JPEG/WebP image blocks are translated to the existing chat API. Anthropic `tool_use` and `tool_result` blocks map to the server's prompt-based tool-call support; tool execution remains the client's responsibility. `tool_choice` supports `auto`, `any` and a named `tool`.
+
+Authentication accepts the standard `x-api-key` header or `Authorization: Bearer <key>`. Streaming responses use Anthropic Server-Sent Events (`message_start`, content-block events, `message_delta`, `message_stop`) and include final token usage. As with OpenAI-compatible tool calls, whether a model produces a valid call depends on the model and prompt.
+
+### `GET /metrics`
+
+Returns Prometheus text-format counters for completed inference requests, prompt/completion tokens and total request latency, labeled by model ID. It uses the configured bearer API-key authentication. Set `OV_LLM_METRICS_ENABLED=false` to disable the endpoint; it is enabled by default.
+
 ### `POST /v1/responses`
 
 Supported request fields:
@@ -276,6 +286,8 @@ Repeated failed authentication attempts are throttled. Keys are compared using a
 `OV_LLM_CORS_ORIGINS` is blank by default, so cross-origin browser access is disabled. The bundled UI is served from the API origin and does not need CORS. Configure explicit comma-separated origins for Open WebUI or another browser client. Wildcard CORS is supported for compatibility but should be paired with an API key and avoided when possible.
 
 `OV_LLM_RATE_LIMIT` applies a per-IP requests-per-minute limit when greater than zero. It is a local safety control, not a replacement for a hardened reverse proxy.
+
+`OV_LLM_METRICS_ENABLED` controls the authenticated Prometheus `/metrics` endpoint and defaults to `true`.
 
 ## Error behavior
 

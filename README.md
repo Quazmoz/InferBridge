@@ -354,7 +354,9 @@ Compatibility depends on the selected model, API features, context budget, clien
 | GET | `/health`, `/health/live`, `/health/ready` | Runtime, liveness and readiness |
 | GET | `/v1/models` | OpenAI-style model discovery |
 | POST | `/v1/chat/completions` | Streaming or non-streaming chat |
+| POST | `/v1/messages` | Anthropic-compatible Messages API subset |
 | POST | `/v1/responses` | Responses API subset |
+| GET | `/metrics` | Authenticated Prometheus request metrics |
 | POST | `/v1/embeddings` | Embedding generation |
 | POST | `/v1/rerank` | Local reranking (Cohere/Jina-style extension) |
 | GET | `/v1/models/slots` | Resident models and memory preflight |

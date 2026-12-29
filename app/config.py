@@ -55,8 +55,9 @@ def _resolve(path_str: str) -> Path:
     return path if path.is_absolute() else (BASE_DIR / path)
 
 
-def _bool_env(name: str) -> bool:
-    return os.environ.get(name, "").strip().lower() in _TRUTHY
+def _bool_env(name: str, default: bool = False) -> bool:
+    value = os.environ.get(name)
+    return default if value is None else value.strip().lower() in _TRUTHY
 
 
 def _int_env(
@@ -119,6 +120,7 @@ class Settings:
     rate_limit: int = 0
     max_request_body_mb: int = 40
     chat_batch_size: int = 1
+    metrics_enabled: bool = True
 
     def __post_init__(self) -> None:
         from app.conversion_stream_safety import install_conversion_stream_safety
@@ -199,6 +201,7 @@ class Settings:
             rate_limit=_int_env("OV_LLM_RATE_LIMIT", 0, minimum=0),
             max_request_body_mb=_int_env("OV_LLM_MAX_REQUEST_BODY_MB", 40, minimum=1),
             chat_batch_size=_int_env("OV_LLM_CHAT_BATCH_SIZE", 1, minimum=1, maximum=8),
+            metrics_enabled=_bool_env("OV_LLM_METRICS_ENABLED", True),
         )
 
     def replace(self, **changes) -> Settings:

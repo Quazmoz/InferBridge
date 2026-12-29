@@ -36,6 +36,7 @@ from starlette.background import BackgroundTask
 
 from app import (
     __version__,
+    anthropic_api,
     chat_format,
     cluster,
     context_configuration,
@@ -540,9 +541,60 @@ def create_app(settings: Settings) -> FastAPI:
         _auth_failures.pop(source, None)
         active_key_var.set(matched_key)
 
+    async def require_anthropic_api_key(
+        request: Request,
+        authorization: str | None = Header(default=None),
+        x_api_key: str | None = Header(default=None, alias="x-api-key"),
+    ) -> None:
+        supplied = authorization
+        if x_api_key is not None:
+            if authorization is not None and (
+                not authorization.startswith("Bearer ")
+                or not secrets.compare_digest(authorization[7:], x_api_key)
+            ):
+                supplied = None
+            elif authorization is None:
+                supplied = f"Bearer {x_api_key}"
+        await require_api_key(request, supplied)
+
     auth = [Depends(require_api_key)]
     # After auth: hand the request to a paired PC when it should serve this model.
     routed = [*auth, Depends(cluster_service.route)]
+    anthropic_routed = [Depends(require_anthropic_api_key), Depends(cluster_service.route)]
+
+    @app.get("/metrics", dependencies=auth)
+    async def prometheus_metrics():
+        if not settings.metrics_enabled:
+            raise HTTPException(status_code=404, detail="Metrics endpoint is disabled.")
+
+        families = (
+            ("inferbridge_requests_total", "Completed inference requests."),
+            ("inferbridge_prompt_tokens_total", "Prompt tokens processed."),
+            ("inferbridge_completion_tokens_total", "Completion tokens generated."),
+            ("inferbridge_request_latency_seconds_total", "Inference request latency in seconds."),
+        )
+        lines = [
+            line
+            for name, description in families
+            for line in (f"# HELP {name} {description}", f"# TYPE {name} counter")
+        ]
+        for model_id, metrics in sorted(manager.metrics.items()):
+            label = str(model_id).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+            labels = f'{{model="{label}"}}'
+            lines.extend(
+                (
+                    f"inferbridge_requests_total{labels} {int(metrics['requests'])}",
+                    f"inferbridge_prompt_tokens_total{labels} {int(metrics['prompt_tokens'])}",
+                    f"inferbridge_completion_tokens_total{labels} {int(metrics['completion_tokens'])}",
+                    f"inferbridge_request_latency_seconds_total{labels} "
+                    f"{float(metrics['total_latency_s']):.6f}",
+                )
+            )
+        return Response(
+            "\n".join(lines) + "\n",
+            media_type="text/plain; version=0.0.4; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/v1/keys/stats", dependencies=auth)
     async def get_keys_stats():
@@ -1386,7 +1438,7 @@ def create_app(settings: Settings) -> FastAPI:
     # --- chat completions --------------------------------------------------
 
     @app.post("/v1/chat/completions", dependencies=routed)
-    async def chat_completions(request: ChatCompletionRequest):
+    async def chat_completions(request: ChatCompletionRequest, api_request: Request):
         engine = _resolve_or_400(manager, request.model)
         if not is_generation_backend(getattr(engine, "backend", "")):
             raise HTTPException(
@@ -1433,6 +1485,7 @@ def create_app(settings: Settings) -> FastAPI:
             raise
 
         if request.stream:
+            api_request.state.prompt_tokens = prompt_tokens
             req_id = request_id_var.get()
             return StreamingResponse(
                 _stream_chat(engine, request, prompt, prompt_tokens, params, use_tools, req_id),
@@ -1658,6 +1711,25 @@ def create_app(settings: Settings) -> FastAPI:
         finally:
             multimodal.discard_prompt_context(prompt)
             request_id_var.reset(token)
+
+    @app.post("/v1/messages", dependencies=anthropic_routed)
+    async def anthropic_messages(body: anthropic_api.MessagesRequest, api_request: Request):
+        try:
+            request = anthropic_api.to_chat_request(body)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail="Invalid Anthropic messages request."
+            ) from exc
+        response = await chat_completions(request, api_request)
+        if body.stream:
+            if not isinstance(response, StreamingResponse):
+                raise HTTPException(status_code=500, detail="Streaming completion was unavailable.")
+            return anthropic_api.stream_response(
+                response, body.model, int(api_request.state.prompt_tokens)
+            )
+        if not isinstance(response, ChatCompletionResponse):
+            raise HTTPException(status_code=500, detail="Completion response was unavailable.")
+        return anthropic_api.to_message_response(response)
 
     # --- embeddings API ----------------------------------------------------
 
