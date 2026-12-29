@@ -959,7 +959,7 @@ def create_app(settings: Settings) -> FastAPI:
         """Extra devices serving one chat model in parallel, and their state."""
         if model not in manager.catalog:
             raise HTTPException(status_code=404, detail=f"Unknown model '{model}'")
-        return device_replicas.status(manager, model)
+        return await asyncio.to_thread(device_replicas.status, manager, model, estimates=True)
 
     @app.post("/v1/models/replicas", dependencies=auth)
     async def configure_model_replicas(req: ModelReplicasRequest):
@@ -975,7 +975,7 @@ def create_app(settings: Settings) -> FastAPI:
         except device_replicas.ReplicaConfigError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         device_replicas.set_targets(manager, req.model, targets)
-        return device_replicas.status(manager, req.model)
+        return await asyncio.to_thread(device_replicas.status, manager, req.model, estimates=True)
 
     @app.post("/v1/models/delete", dependencies=auth)
     async def delete_model(req: ModelDeleteRequest):

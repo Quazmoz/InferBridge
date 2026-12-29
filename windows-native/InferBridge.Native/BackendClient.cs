@@ -289,6 +289,7 @@ internal sealed record ModelSlot(string Role, string? ModelId, string? Name, str
                 ExecutionDevice = ReadExecutionDevice(row, device),
                 EngineId = Read(row, "engine_id", 32) is { Length: 32 } id
                     && id.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f') ? id : null,
+                Replicas = role == "chat" ? ReplicaCopy.ParseList(row) : Array.Empty<ReplicaCopy>(),
             });
         }
         return slots;
@@ -318,7 +319,85 @@ internal sealed record ModelSlot(string Role, string? ModelId, string? Name, str
                 : "")
             + (MemoryEstimateGib is double gib ? " · ≈" + gib.ToString("0.0") + " GB" : "")
             + (Status == "switching" ? " · switching" : "")
+            + (Replicas.Count > 0
+                ? " · also on " + string.Join(", ", Replicas.Select(copy => copy.Device + " (" + copy.StateLabel + ")"))
+                : "")
         : "none");
+
+    /// <summary>Extra copies of the chat model on other devices (chat slot only).</summary>
+    public IReadOnlyList<ReplicaCopy> Replicas { get; init; } = Array.Empty<ReplicaCopy>();
+}
+
+/// <summary>One device replica row from <c>/v1/models/replicas</c> or the chat slot.</summary>
+internal sealed record ReplicaCopy(string Device, string State, int Served, double? TokensPerSec, string? Message)
+{
+    private static readonly string[] States = { "ready", "busy", "building", "pending", "waiting", "error" };
+
+    public string StateLabel => State switch
+    {
+        "busy" => "answering",
+        "building" => "loading",
+        "pending" => "queued to load",
+        "waiting" => "waits for the main copy",
+        "error" => "could not load",
+        _ => "ready",
+    };
+
+    public static bool IsDevice(string? device) =>
+        device is "CPU" or "NPU" or "GPU"
+        || (device is { Length: >= 5 and <= 6 } gpu && gpu.StartsWith("GPU.", StringComparison.Ordinal)
+            && gpu[4..].All(char.IsAsciiDigit));
+
+    /// <summary>Allowlist-parse a replicas array; malformed rows are dropped, never echoed.</summary>
+    public static IReadOnlyList<ReplicaCopy> ParseList(JsonElement owner)
+    {
+        if (!owner.TryGetProperty("replicas", out var rows) || rows.ValueKind != JsonValueKind.Array)
+            return Array.Empty<ReplicaCopy>();
+        var copies = new List<ReplicaCopy>();
+        foreach (var row in rows.EnumerateArray().Take(8))
+        {
+            if (row.ValueKind != JsonValueKind.Object) continue;
+            string? device = ReadText(row, "device", 8);
+            string state = ReadText(row, "state", 16) ?? "";
+            if (!IsDevice(device) || !States.Contains(state) || copies.Any(copy => copy.Device == device)) continue;
+            // Server messages come from the safe load-error formatter; still bound and flatten them.
+            string? message = state == "error" && ReadText(row, "message", 300) is { } text
+                ? new string(text.Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray()) : null;
+            copies.Add(new ReplicaCopy(device!, state, (int)Math.Clamp(ReadNumber(row, "served") ?? 0, 0, 1e9),
+                ReadNumber(row, "tokens_per_sec"), message));
+        }
+        return copies;
+    }
+
+    internal static double? ReadNumber(JsonElement row, string name) =>
+        row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+            && value.TryGetDouble(out double number) && double.IsFinite(number) && number is >= 0 and < 1e9
+            ? number : null;
+
+    internal static string? ReadText(JsonElement row, string name, int maximum) =>
+        row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            && value.GetString() is { Length: > 0 } text && text.Length <= maximum ? text : null;
+}
+
+/// <summary><c>GET/POST /v1/models/replicas</c>: the main copy, extra copies, and devices on offer.</summary>
+internal sealed record ReplicaStatus(string? PrimaryDevice, bool Building, IReadOnlyList<ReplicaCopy> Copies,
+    IReadOnlyList<(string Device, double? MemoryGib)> Devices)
+{
+    public static ReplicaStatus Parse(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object) throw new JsonException("Invalid replica status.");
+        string? primary = ReplicaCopy.ReadText(root, "primary_device", 64);
+        var devices = new List<(string, double?)>();
+        if (root.TryGetProperty("devices", out var rows) && rows.ValueKind == JsonValueKind.Array)
+            foreach (var row in rows.EnumerateArray().Take(8))
+                if (row.ValueKind == JsonValueKind.Object && ReplicaCopy.ReadText(row, "device", 8) is { } device
+                    && ReplicaCopy.IsDevice(device) && devices.All(item => item.Item1 != device))
+                    devices.Add((device, ReplicaCopy.ReadNumber(row, "memory_estimate_gib")));
+        return new ReplicaStatus(primary is not null && primary.All(ch => char.IsLetterOrDigit(ch) || ch is '.' or ':' or ',')
+                ? primary : null,
+            root.TryGetProperty("building", out var building) && building.ValueKind == JsonValueKind.True,
+            ReplicaCopy.ParseList(root), devices);
+    }
 }
 
 internal sealed record BackendSnapshot(
@@ -907,6 +986,25 @@ internal sealed partial class BackendClient : IDisposable
         if (ReadString(document.RootElement, "status") != "unloaded")
             throw new JsonException("The engine did not confirm the unload.");
         return ModelSlot.Label(role) + " model unloaded. The library updates shortly.";
+    }
+
+    /// <summary>
+    /// Read (<paramref name="devices"/> null) or set the extra devices serving a loaded chat
+    /// model (<c>/v1/models/replicas</c>). Each copy costs about the model's memory again.
+    /// </summary>
+    public async Task<ReplicaStatus> ReplicasAsync(string modelId, IReadOnlyList<string>? devices,
+        string? apiKey, CancellationToken cancellationToken)
+    {
+        if (devices is not null && (devices.Count > 4 || !devices.All(ReplicaCopy.IsDevice)))
+            throw new ArgumentException("Choose up to four of CPU, GPU and NPU.", nameof(devices));
+        string origin = await RequireVerifiedOriginAsync(apiKey, cancellationToken);
+        using var document = devices is null
+            ? await GetJsonAsync(origin + "/v1/models/replicas?model=" + Uri.EscapeDataString(modelId),
+                apiKey, cancellationToken, TimeSpan.FromSeconds(10))
+            : await PostJsonAsync(origin + "/v1/models/replicas",
+                JsonSerializer.Serialize(new { model = modelId, devices }), apiKey, cancellationToken,
+                TimeSpan.FromSeconds(20), MaximumJsonBytes);
+        return ReplicaStatus.Parse(document.RootElement);
     }
 
     private static readonly string[] KnownRecoveryActions = { "load_gpu", "load_cpu", "reconvert_npu" };

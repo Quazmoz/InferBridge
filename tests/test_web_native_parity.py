@@ -305,6 +305,18 @@ def test_native_rerank_panel_matches_the_browser_connection_hub():
     assert "AutomationEvents.LiveRegionChanged" in panel
 
 
+def test_device_replica_controls_explain_the_same_tradeoffs():
+    html = INDEX.read_text(encoding="utf-8")
+    native = (NATIVE / "MainWindow.ModelSlots.cs").read_text(encoding="utf-8")
+    client = (NATIVE / "BackendClient.cs").read_text(encoding="utf-8")
+    assert "/v1/models/replicas" in html and '"/v1/models/replicas' in client
+    # Both state that one chat is not faster and that each copy costs memory again.
+    for source in (html, native):
+        assert "One chat is not faster" in source
+        assert "about as much memory" in source and "share system RAM" in source
+        assert "More devices" in source
+
+
 def test_vram_split_suggestion_is_shown_never_selected():
     html = INDEX.read_text(encoding="utf-8")
     native = (NATIVE / "MainWindow.xaml.cs").read_text(encoding="utf-8")

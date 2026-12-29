@@ -122,8 +122,41 @@ so adding CPU or GPU work can also hurt chat latency.
 One generation cannot be split across devices efficiently (mixed CPU+GPU
 cumulative AUTO rejects GenAI's stateful pipeline, and HETERO layer splitting
 was no faster in tests). Instead, InferBridge can load **extra copies of the
-resident chat model** on other devices and dispatch each request to the
-**fastest free copy**:
+resident chat model** on other devices and send each request to the copy
+**expected to finish it first**.
+
+**In short**
+
+| Question | Answer |
+| --- | --- |
+| Is one chat reply faster? | **No.** A reply always runs on one device. Replicas help when several requests arrive at once (several chats, users, agents or tools). |
+| How much faster overall? | Up to the sum of the devices' speeds. On a Core Ultra 7 265U, NPU + GPU + CPU finished 3.3× more requests per second than NPU alone (see [results](#core-ultra-example)). |
+| Does it take more memory? | **Yes, roughly one model's memory per copy.** Three devices ≈ 3× the model's weights plus each copy's KV cache. |
+| Which models? | Text chat models only (not vision, embedding or reranker models). |
+| How long do copies last? | Until the model is unloaded or the server restarts. They are rebuilt automatically after a device switch or context change. |
+
+**Memory.** Each copy compiles its own weights and KV cache, so memory grows
+with every device you add. On Intel Core Ultra PCs the GPU and NPU have no
+separate VRAM: they share system RAM with the CPU, so every copy comes out of
+the same pool. For example, a 0.6B INT4 model (≈0.5 GB) is fine on three
+devices; a 7–8B INT4 model (≈4–5 GB each) on three devices needs 12–15 GB
+free and may make a 16 GB laptop swap. Before building a copy, InferBridge
+compares its memory estimate with free RAM and refuses the copy when it does
+not fit. Both UIs show the estimate next to each device. Most of the gain
+usually comes from the two fastest devices (NPU + GPU on the example PC), so
+skip the CPU copy when memory is tight.
+
+**Where to turn it on**
+
+- **Web UI:** with a chat model loaded, open **More devices** next to the
+  device picker, tick devices, select **Apply**. Each device shows its state
+  (ready, answering, loading, could not load), requests served, measured
+  tokens/s, and memory needed. The **Resident models** strip then shows the
+  copies, for example `NPU · also on GPU (ready)`.
+- **Windows app:** on **Model library**, the resident chat slot has
+  **More devices…**. The dialog shows the same information, and the chat slot
+  pill lists the copies the same way.
+- **API:**
 
 ```powershell
 # Chat model already loaded on, for example, the NPU
@@ -131,6 +164,8 @@ curl -X POST http://127.0.0.1:8000/v1/models/replicas -H "Content-Type: applicat
   -d '{"model": "qwen3-0.6b-int4", "devices": ["GPU", "CPU"]}'
 curl "http://127.0.0.1:8000/v1/models/replicas?model=qwen3-0.6b-int4"
 ```
+
+**How requests are routed**
 
 - Copies build in the background. Requests keep flowing to the loaded engine
   meanwhile; a copy whose `state` is `ready` starts taking work immediately.
@@ -141,19 +176,27 @@ curl "http://127.0.0.1:8000/v1/models/replicas?model=qwen3-0.6b-int4"
   free one, and spills to the slower device once the fast queue is long enough.
   Measured speeds include contention, so the split adapts when devices slow
   each other down. A lone request goes to the device measured fastest.
-- Gains are for **concurrent** requests (several users, agents or tools).
-  A single chat still runs on one device.
+- On integrated systems the devices share memory bandwidth and power, so each
+  device runs a little slower while others are busy; total throughput still
+  rises.
+
+**Rules and limits**
+
 - Device switches, context changes and NPU stream recovery rebuild the copies
   for the new primary; unloading closes them, and is refused with `409` while
-  a copy is still generating. Targets last for the server session.
+  a copy is still generating.
 - The same converted model is used on every device. To include the NPU, use
   an NPU-compatible INT4 export (symmetric, ratio 1.0, group size 128 or -1);
   such exports also run on CPU and GPU.
 - Only one engine may use the NPU. Copies are refused on the primary's own
   device, on an NPU already in use, and when the memory estimate exceeds
   free RAM. Refusals appear as `state: "error"` with a `message`.
-- Each copy uses about as much memory as the model itself, and on integrated
-  systems the devices share memory bandwidth and power.
+- At most four extra copies, each on a single device (`CPU`, `GPU`, `GPU.1`,
+  `NPU`); combined targets such as `AUTO:` or `HETERO:` are not accepted.
+
+**When not to use it:** one person chatting at a time, a model that barely
+fits in memory, or a PC on battery where extra devices cost power for little
+benefit.
 
 ## Hardware Benchmarking
 

@@ -124,6 +124,13 @@ function closeMenu({ restoreFocus = false } = {}) {
 
 function openMenu({ focus = 'first' } = {}) {
     menu.hidden = false;
+    // Right-aligned to the trigger; when the header wraps the trigger to the left edge,
+    // align left instead so the menu stays on screen.
+    menu.style.left = menu.style.right = '';
+    if (menu.getBoundingClientRect().left < 0) {
+        menu.style.left = '0';
+        menu.style.right = 'auto';
+    }
     trigger.setAttribute('aria-expanded', 'true');
     trigger.setAttribute('aria-label', 'Close more actions');
     const buttons = enabledMenuButtons();

@@ -201,7 +201,13 @@ Linux binaries require glibc 2.35 or newer; Alpine/musl is unsupported. Linux CP
 | `HETERO:GPU,CPU` | Experimental layer distribution. HETERO with NPU is unsupported. |
 | `AUTO:GPU,CPU` with cumulative throughput | Experimental model replication, not a guarantee of faster single-chat inference. Legacy MULTI choices migrate to cumulative AUTO. |
 
-To use CPU, GPU and NPU together for a chat model, add [device replicas](docs/DEVICE_SUPPORT.md#device-replicas-use-cpu-gpu-and-npu-together): extra copies on other devices, with each concurrent request sent to the copy expected to finish it first.
+**Using CPU, GPU and NPU together.** With a chat model loaded, open **More devices** (web UI, next to the device picker) or **More devices…** (Windows app, chat slot on Model library) and tick extra devices. InferBridge loads a full copy of the chat model on each one and sends every request to the copy expected to finish it first. What to expect:
+
+- **More requests per minute, not a faster single reply.** One reply always runs on one device. The gain appears when several chats, apps or agents send requests at once. On a Core Ultra 7 265U, NPU + GPU + CPU served 3.3× the requests per second of NPU alone.
+- **Each copy costs about the model's memory again.** Three devices ≈ 3× the model in RAM. On Core Ultra PCs the GPU and NPU share system RAM, so small models fit easily but 7–8B models on three devices can exhaust a 16 GB laptop. Copies that do not fit are refused, and both UIs show the memory each device needs.
+- Only one engine can use the NPU, copies are for text chat models only, and they last until the model is unloaded or the server restarts.
+
+Details: [Device replicas](docs/DEVICE_SUPPORT.md#device-replicas-use-cpu-gpu-and-npu-together).
 
 Discover actual targets using System Doctor, `--check-devices` or `GET /v1/devices`. Use the device-combination builder or `GET /v1/devices/modes` for backend-specific capability checks. Device discovery, compilation and measured execution are distinct evidence levels.
 

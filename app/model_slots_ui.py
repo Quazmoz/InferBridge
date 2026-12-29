@@ -40,6 +40,8 @@ const IB = window.InferBridge;
 if (!IB) return;
 
 const ROLE_LABELS = { chat: 'Chat', embedding: 'Embeddings', rerank: 'Reranker' };
+const REPLICA_STATES = { ready: 'ready', busy: 'answering', building: 'loading', pending: 'queued to load',
+  waiting: 'waits for the main copy', error: 'could not load' };
 const strip = document.createElement('section');
 strip.id = 'ovllm-slot-strip';
 strip.hidden = true;
@@ -99,7 +101,12 @@ function render(slots) {
       const estimate = typeof slot.memory_estimate_gib === 'number'
         ? ` · ≈${slot.memory_estimate_gib.toFixed(1)} GB` : '';
       const state = slot.status === 'switching' ? ' · switching' : slot.busy ? ' · busy' : '';
-      meta.textContent = `${slot.device || ''}${estimate}${state}`;
+      // Device replicas (chat slot): extra copies, as in the native slot pill.
+      const copies = (Array.isArray(slot.replicas) ? slot.replicas : []).slice(0, 8)
+        .filter(row => row && /^(CPU|NPU|GPU(\.\d+)?)$/.test(String(row.device)))
+        .map(row => `${row.device} (${REPLICA_STATES[row.state] || 'unknown'})`);
+      const also = copies.length ? ` · also on ${copies.join(', ')}` : '';
+      meta.textContent = `${slot.device || ''}${estimate}${state}${also}`;
     } else if (slot.loading_model) {
       model.textContent = slot.loading_model;
       meta.textContent = 'loading…';

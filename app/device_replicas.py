@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from app import device_modes
+from app.errors import format_model_load_error
 from app.model_roles import ROLE_CHAT, role_for_backend
 from runtime import device_check
 
@@ -391,7 +392,7 @@ async def _build(manager: Any, model_id: str, device: str, primary: Any) -> None
         try:
             engine, cancelled = await manager._await_resilient_future(worker)
         except Exception as exc:  # noqa: BLE001 - a replica failure must not affect serving
-            errors[device] = f"Could not compile on {device}: {str(exc)[:200]}"
+            errors[device] = format_model_load_error(exc, device=device)
             manager.emit_event("warning", f"Replica of {name} on {device} failed to load")
             return
         if cancelled is not None:
@@ -519,7 +520,11 @@ def _rounded(value: float | None) -> float | None:
     return None if value is None else round(value, 1)
 
 
-def status(manager: Any, model_id: str) -> dict[str, Any]:
+def status(manager: Any, model_id: str, *, estimates: bool = False) -> dict[str, Any]:
+    """Replica rows; ``estimates`` adds per-copy memory estimates (UI planning)."""
+
+    from app import model_slots
+
     primary = manager.engines.get(model_id)
     task = _tasks(manager).get(model_id)
     building = task is not None and not task.done()
@@ -546,7 +551,7 @@ def status(manager: Any, model_id: str) -> dict[str, Any]:
                 "message": errors.get(device),
             }
         )
-    return {
+    body = {
         "model": model_id,
         "primary_device": getattr(primary, "device", None),
         "primary_served": _load(manager, model_id, str(getattr(primary, "device", ""))).served,
@@ -555,3 +560,15 @@ def status(manager: Any, model_id: str) -> dict[str, Any]:
         "building": building,
         "replicas": rows,
     }
+    if estimates:
+        # Devices a copy may be placed on (detected ones), each with its memory cost.
+        available = None if manager.force_mock else device_check.available_devices()
+        body["devices"] = [
+            {
+                "device": device,
+                "memory_estimate_gib": model_slots._estimate_gib(manager, model_id, device),
+            }
+            for device in _SINGLE_DEVICE_BASES
+            if available is None or device_check.is_device_available(device, available)
+        ]
+    return body

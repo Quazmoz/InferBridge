@@ -119,6 +119,21 @@ internal static class BackendContractTests
             Check(slots[1].ExecutionDevice is null && slots[1].Summary == "Embeddings: E · CPU",
                 "a direct device needs no placement suffix");
         }
+        using (var spread = System.Text.Json.JsonDocument.Parse(
+            """{"primary_device":"NPU","building":true,"replicas":[{"device":"GPU","state":"busy","served":3,"tokens_per_sec":21.5},{"device":"CPU","state":"error","served":0,"message":"line\nbreak"},{"device":"<b>","state":"ready"},{"device":"GPU.1","state":"hacked"}],"devices":[{"device":"CPU","memory_estimate_gib":1.2},{"device":"TPU"}]}"""))
+        {
+            var status = ReplicaStatus.Parse(spread.RootElement);
+            Check(status.PrimaryDevice == "NPU" && status.Building && status.Copies.Count == 2
+                && status.Copies[0].StateLabel == "answering" && status.Copies[0].Served == 3
+                && status.Copies[1].Message == "line break",
+                "replica rows must be allowlist-parsed with flattened messages");
+            Check(status.Devices.Count == 1 && status.Devices[0].MemoryGib == 1.2,
+                "offered replica devices must be single CPU/GPU/NPU devices");
+            using var slot = System.Text.Json.JsonDocument.Parse(
+                """{"slots":[{"role":"chat","model":"m","name":"M","device":"NPU","status":"loaded","replicas":[{"device":"GPU","state":"ready","served":1}]}]}""");
+            Check(ModelSlot.Parse(slot.RootElement)[0].Summary == "Chat: M · NPU · also on GPU (ready)",
+                "the chat slot must show its extra device copies");
+        }
         Check(good.RequestPaths.SequenceEqual(
                 new[] { "/desktop/instance", "/health/live", "/v1/models" }),
             "read-only inspection requested an unexpected route");

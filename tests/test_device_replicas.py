@@ -125,6 +125,22 @@ def test_replica_never_duplicates_the_primary_device(client):
     assert rows["CPU"]["state"] == "ready"
 
 
+def test_replica_status_offers_devices_with_memory_cost_and_safe_errors(client, monkeypatch):
+    _load(client, CHAT, device="NPU")
+    offered = client.get(f"/v1/models/replicas?model={CHAT}").json()["devices"]
+    assert [row["device"] for row in offered] == ["CPU", "GPU", "NPU"]
+    assert all(row["memory_estimate_gib"] > 0 for row in offered)
+
+    manager = _manager(client)
+
+    def broken(model_id, device, draft):
+        raise RuntimeError(r"Exception from C:\Users\secret\plugin.cpp:42 compile failed")
+
+    monkeypatch.setattr(manager, "_build_engine", broken)
+    message = _replicas(client, ["GPU"])["GPU"]["message"]
+    assert "secret" not in message and "plugin.cpp" not in message
+
+
 def test_device_switch_rebuilds_replicas_for_the_new_primary(client):
     _load(client, CHAT, device="CPU")
     _replicas(client, ["GPU", "NPU"])

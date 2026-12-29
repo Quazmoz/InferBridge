@@ -2676,6 +2676,24 @@
                         <button type="button" class="device-combine-use" id="device-combine-use" disabled>Use this target</button>
                     </div>
                 </details>
+                <!-- Device replicas: copies of the loaded chat model on other devices (GET/POST /v1/models/replicas). -->
+                <details class="device-combine" id="device-spread">
+                    <summary title="Run the loaded chat model on more devices at once"
+                        aria-label="Run the loaded chat model on more devices">More devices</summary>
+                    <div class="device-combine-panel" role="group" aria-labelledby="device-spread-title">
+                        <div class="device-combine-head"><strong id="device-spread-title">Run on more devices</strong></div>
+                        <p class="device-combine-help">Loads extra copies of the chat model on the devices you tick.
+                            When several chats, apps or agents send requests at the same time, each request goes to
+                            the copy expected to finish it first, so more requests finish per minute.</p>
+                        <p class="device-combine-help"><strong>One chat is not faster:</strong> a reply always runs on one
+                            device. <strong>Each copy uses about as much memory as the model again</strong>; on Intel Core
+                            Ultra PCs the GPU and NPU share system RAM. Only one engine can use the NPU. Copies stay
+                            until the model is unloaded or the server restarts.</p>
+                        <ul class="device-combine-members" id="device-spread-devices" aria-label="Devices for this chat model"></ul>
+                        <p class="device-combine-status" id="device-spread-status" role="status" aria-live="polite"></p>
+                        <button type="button" class="device-combine-use" id="device-spread-apply" disabled>Apply</button>
+                    </div>
+                </details>
                 <div class="btn-group">
                     <button class="icon-btn" id="load-model-btn" title="Load selected model"
                         aria-label="Load selected model">
@@ -3954,6 +3972,113 @@
             deviceCombine.open = false;
             deviceCombine.querySelector('summary')?.focus();
             showToast(`${option.label} (${option.device}) is the next load target. Select Load to use it.`);
+        });
+        // ── More devices (device replicas) ────────────────────────
+        // GET/POST /v1/models/replicas (app/device_replicas.py): extra copies of the loaded chat
+        // model on other devices; the server sends each request to the copy expected to finish
+        // first. Same contract as the native Model library "More devices" dialog.
+        const deviceSpread = document.getElementById('device-spread');
+        const deviceSpreadDevices = document.getElementById('device-spread-devices');
+        const deviceSpreadStatus = document.getElementById('device-spread-status');
+        const deviceSpreadApply = document.getElementById('device-spread-apply');
+        const SPREAD_STATES = { ready: 'ready', busy: 'answering', building: 'loading…', pending: 'queued to load',
+            waiting: 'waits for the main copy', error: 'could not load' };
+        let spreadVersion = 0;
+        let spreadModel = '';
+        let spreadPoll = null;
+        function spreadNumber(value, digits = 1) {
+            return Number.isFinite(value) && value >= 0 ? Number(value).toFixed(digits) : null;
+        }
+        function renderSpread(body) {
+            const primary = String(body.primary_device || '').toUpperCase();
+            const rows = new Map((Array.isArray(body.replicas) ? body.replicas : []).slice(0, 8)
+                .filter(row => row && typeof row.device === 'string').map(row => [row.device.toUpperCase(), row]));
+            const memory = new Map();
+            (Array.isArray(body.devices) ? body.devices : []).slice(0, 8).forEach(item => {
+                const device = String(item?.device || '').toUpperCase();
+                if (/^(CPU|GPU|NPU)$/.test(device)) memory.set(device, item.memory_estimate_gib);
+            });
+            const devices = [...memory.keys()];
+            [...rows.keys()].forEach(device => { if (!devices.includes(device)) devices.push(device); });
+            deviceSpreadDevices.replaceChildren();
+            devices.forEach(device => {
+                const item = document.createElement('li');
+                const label = document.createElement('label');
+                const box = document.createElement('input');
+                box.type = 'checkbox';
+                box.value = device;
+                const isPrimary = device === primary || primary.startsWith(`${device}.`);
+                const row = rows.get(device);
+                box.checked = isPrimary || Boolean(row);
+                box.disabled = isPrimary;
+                const gib = spreadNumber(memory.get(device));
+                let detail;
+                if (isPrimary) {
+                    const tps = spreadNumber(body.primary_tokens_per_sec);
+                    detail = `main copy · ${Number(body.primary_served) || 0} served${tps ? ` · ${tps} tok/s` : ''}`;
+                } else if (row) {
+                    const tps = spreadNumber(row.tokens_per_sec);
+                    detail = `${SPREAD_STATES[row.state] || 'unknown'} · ${Number(row.served) || 0} served${tps ? ` · ${tps} tok/s` : ''}`;
+                    if (row.state === 'error' && row.message) detail += ` · ${String(row.message).slice(0, 240)}`;
+                } else {
+                    detail = gib ? `not used · needs about ${gib} GB more memory` : 'not used';
+                }
+                box.setAttribute('aria-label', `${device}: ${detail}`);
+                box.addEventListener('change', () => { deviceSpreadApply.disabled = false; });
+                label.append(box, document.createTextNode(` ${device} — ${detail}`));
+                item.appendChild(label);
+                deviceSpreadDevices.appendChild(item);
+            });
+            const ready = [...rows.values()].filter(row => row.state === 'ready' || row.state === 'busy').length;
+            deviceSpreadStatus.textContent = body.building ? 'Loading copies… requests keep using the ready ones.'
+                : ready ? `Serving from ${ready + 1} devices. Requests go to the copy expected to finish first.`
+                : 'Only the main copy is serving. Tick more devices and select Apply.';
+            clearTimeout(spreadPoll);
+            if (body.building && deviceSpread.open) spreadPoll = setTimeout(() => loadSpread(false), 2000);
+        }
+        async function loadSpread(resetApply = true) {
+            const version = ++spreadVersion;
+            const model = availableModels.get(modelSelect.value);
+            spreadModel = modelSelect.value;
+            if (resetApply) deviceSpreadApply.disabled = true;
+            if (!model || !model.is_loaded || selectedModelKinds()[0] !== 'chat') {
+                deviceSpreadDevices.replaceChildren();
+                deviceSpreadStatus.textContent = 'Load a chat model first. Extra copies are for text chat models only.';
+                return;
+            }
+            try {
+                const res = await fetch(`/v1/models/replicas?model=${encodeURIComponent(spreadModel)}`, { headers: authHeaders() });
+                const body = await res.json();
+                if (version !== spreadVersion) return;
+                if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+                renderSpread(body);
+            } catch (err) {
+                if (version === spreadVersion) deviceSpreadStatus.textContent = `Could not read devices: ${String(err.message).slice(0, 200)}`;
+            }
+        }
+        deviceSpread?.addEventListener('toggle', () => {
+            if (deviceSpread.open) loadSpread(); else clearTimeout(spreadPoll);
+        });
+        deviceSpreadApply?.addEventListener('click', async () => {
+            const version = ++spreadVersion;
+            const devices = [...deviceSpreadDevices.querySelectorAll('input:checked:not(:disabled)')].map(box => box.value);
+            deviceSpreadApply.disabled = true;
+            deviceSpreadStatus.textContent = 'Saving…';
+            try {
+                const res = await fetch('/v1/models/replicas', {
+                    method: 'POST', headers: authHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({ model: spreadModel, devices })
+                });
+                const body = await res.json();
+                if (version !== spreadVersion) return;
+                if (!res.ok) throw new Error(body.detail || `HTTP ${res.status}`);
+                renderSpread(body);
+                showToast(devices.length ? `Loading copies on ${devices.join(', ')}` : 'Extra copies removed');
+            } catch (err) {
+                if (version !== spreadVersion) return;
+                deviceSpreadApply.disabled = false;
+                deviceSpreadStatus.textContent = `Not applied: ${String(err.message).slice(0, 240)}`;
+            }
         });
 
         let renderedDeviceSignature = '';
