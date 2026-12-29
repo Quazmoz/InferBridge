@@ -53,7 +53,7 @@ public sealed partial class MainWindow
         var pills = new WrapRow { Spacing = 6, Margin = new Thickness(0, 4, 0, 0) };
         pills.Children.Add(Ui.Pill(model.StatusLabel, StatusKind(model)));
         if (recommended) pills.Children.Add(Ui.Pill("Recommended for this PC", "accent"));
-        // Embedding and reranker models occupy their own resident slot beside chat.
+        // Embedding, reranker and speech-to-text models have separate resident slots.
         if (!model.IsChatModel) pills.Children.Add(Ui.Pill(model.RoleLabel, "accent"));
         // Same "Gated" hint as the browser model picker: publisher approval and a token are needed.
         if (model.IsGated) pills.Children.Add(Ui.Pill("Gated", "warning"));
@@ -131,6 +131,7 @@ public sealed partial class MainWindow
         {
             "embedding" => "Load as embedding model",
             "rerank" => "Load as reranker",
+            "audio" => "Load for speech-to-text",
             _ => "Load",
         }, model.CanLoad, accent: true);
         Add("loadctx", "\uE768", "Load with context…", model.CanLoad && model.IsChatModel);

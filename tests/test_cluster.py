@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import os
 import time
+import wave
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -14,7 +16,9 @@ from fastapi.testclient import TestClient
 
 from app import cluster, device_replicas
 from app.config import BASE_DIR, Settings
+from app.model_registry import ModelConfig
 from app.server import create_app
+from runtime.openvino_engine import MockWhisperEngine
 
 CHAT = "tinyllama-1.1b-chat-fp16"
 PEER_KEY = "peer-admin-key"
@@ -202,6 +206,46 @@ def test_anthropic_messages_are_forwarded_to_the_peer_that_has_the_model(nodes):
     assert response.headers[cluster.NODE_HEADER] == paired["name"]
     assert response.json()["type"] == "message"
     assert response.json()["content"][0]["type"] == "text"
+
+
+def test_audio_transcription_multipart_is_forwarded_to_peer(nodes):
+    hub, peer, _ = nodes
+    model_id = "whisper-test"
+    for client, loaded in ((hub, False), (peer, True)):
+        manager = client.app.state.manager
+        manager.catalog[model_id] = ModelConfig(
+            id=model_id,
+            name="Whisper test",
+            description="",
+            backend="openvino-whisper",
+            model_path="",
+            source_model="",
+            weight_format="fp16",
+            recommended_device="CPU",
+            max_context_len=128,
+            max_output_tokens=0,
+        )
+        if loaded:
+            manager.engines[model_id] = MockWhisperEngine(model_id)
+            manager.devices[model_id] = "MOCK"
+
+    paired = _pair(hub, peer)
+    audio = io.BytesIO()
+    with wave.open(audio, "wb") as target:
+        target.setnchannels(1)
+        target.setsampwidth(2)
+        target.setframerate(16000)
+        target.writeframes(b"\x00\x00" * 16000)
+
+    response = hub.post(
+        "/v1/audio/transcriptions",
+        data={"model": model_id},
+        files={"file": ("speech.wav", audio.getvalue(), "audio/wav")},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.headers[cluster.NODE_HEADER] == paired["name"]
+    assert response.json()["text"] == "Mock transcription for 1.0 seconds of audio."
 
 
 def test_unreachable_peer_falls_back_to_local_and_loop_guard_holds(nodes):

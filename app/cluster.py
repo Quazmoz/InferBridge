@@ -27,6 +27,7 @@ import httpx
 from fastapi import Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
+from starlette.datastructures import UploadFile
 
 from app import device_replicas
 from app.desktop_network import DesktopApiKeyStore, detect_private_lan_ipv4
@@ -905,16 +906,16 @@ class ClusterService:
         """FastAPI dependency: raise ForwardedResponse when a peer should serve this."""
         if request.headers.get(FORWARDED_HEADER):
             return
-        body = await request.body()
+        content_type = request.headers.get("content-type", "")
+        multipart_form = None
+        body = b""
         try:
-            if request.headers.get("content-type", "").startswith("multipart/form-data"):
-                form = await request.form()
-                try:
-                    model_id = form.get("model")
-                finally:
-                    await form.close()
+            if content_type.startswith("multipart/form-data"):
+                multipart_form = await request.form()
+                model_id = multipart_form.get("model")
                 payload = {"model": model_id}
             else:
+                body = await request.body()
                 payload = json.loads(body)
                 model_id = payload.get("model") if isinstance(payload, dict) else None
         except (ValueError, AssertionError):
@@ -932,9 +933,10 @@ class ClusterService:
             url += "?" + request.url.query
         headers = {
             **self._auth_headers(peer),
-            "Content-Type": request.headers.get("content-type", "application/json"),
             "Accept": request.headers.get("accept", "*/*"),
         }
+        if multipart_form is None:
+            headers["Content-Type"] = content_type or "application/json"
         if (
             kind == "generation"
             and request.url.path == "/v1/chat/completions"
@@ -951,11 +953,44 @@ class ClusterService:
         if request_id:
             headers["X-Request-ID"] = request_id
         client = self._client_for(peer)
+        if multipart_form is not None:
+            fields = []
+            files = []
+            for name, value in multipart_form.multi_items():
+                if isinstance(value, UploadFile):
+                    files.append(
+                        (
+                            name,
+                            (
+                                value.filename or "",
+                                await value.read(),
+                                value.content_type or "application/octet-stream",
+                            ),
+                        )
+                    )
+                    await value.seek(0)
+                else:
+                    fields.append((name, value))
+            # Materialize HTTPX's sync multipart stream before sending through AsyncClient.
+            multipart_request = client.build_request(
+                "POST", url, data=dict(fields), files=files, headers=headers
+            )
+            outgoing = client.build_request(
+                "POST",
+                url,
+                content=multipart_request.read(),
+                headers={
+                    **headers,
+                    "Content-Type": multipart_request.headers["content-type"],
+                },
+            )
+        else:
+            outgoing = client.build_request("POST", url, content=body, headers=headers)
         peer.inflight += 1
         started_at = time.perf_counter()
         try:
             upstream = await client.send(
-                client.build_request("POST", url, content=body, headers=headers),
+                outgoing,
                 stream=True,
             )
         except httpx.HTTPError as exc:

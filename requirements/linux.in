@@ -5,6 +5,7 @@ openvino
 openvino-genai
 openvino-tokenizers
 fastapi
+python-multipart
 uvicorn[standard]
 pydantic
 python-dotenv

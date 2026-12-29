@@ -37,6 +37,7 @@ from starlette.background import BackgroundTask
 from app import (
     __version__,
     anthropic_api,
+    audio_api,
     chat_format,
     cluster,
     context_configuration,
@@ -1819,6 +1820,14 @@ def create_app(settings: Settings) -> FastAPI:
     # --- Rerank -------------------------------------------------------------
 
     rerank_api.install_rerank_api(
+        app,
+        manager=manager,
+        dependencies=routed,
+        resolve_engine=lambda model_id: _resolve_or_400(manager, model_id),
+        record_key_metrics=record_key_metrics,
+    )
+
+    audio_api.install_audio_api(
         app,
         manager=manager,
         dependencies=routed,

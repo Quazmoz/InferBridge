@@ -55,6 +55,19 @@ def test_tls_dependency_is_consistent_across_runtime_profiles() -> None:
     assert "cryptography==51.0.1 \\" in _read("requirements/linux.lock")
 
 
+def test_multipart_dependency_is_declared_across_runtime_profiles() -> None:
+    manifests = (
+        "pyproject.toml",
+        "requirements.txt",
+        "requirements-dev.txt",
+        "requirements/release.txt",
+        "requirements/linux.in",
+        "requirements/linux.lock",
+    )
+    for path in manifests:
+        assert "python-multipart" in _read(path), path
+
+
 def test_github_hosted_build_workflows_are_retired() -> None:
     # Manual Azure DevOps and the tag-driven github-release.yml (both through
     # scripts/build_release.ps1) are the only packaged Windows/release build paths.

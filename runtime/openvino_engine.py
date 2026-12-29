@@ -218,6 +218,15 @@ class MockVisionEngine(MockEngine):
         )
 
 
+class MockWhisperEngine(MockEngine):
+    """Mock speech-to-text engine for API and browser testing."""
+
+    backend = "mock-whisper"
+
+    def transcribe(self, audio: list[float], **kwargs: Any) -> str:
+        return f"Mock transcription for {len(audio) / 16000:.1f} seconds of audio."
+
+
 class MockEmbeddingEngine(BaseEngine):
     """Mock embedding engine returning deterministic 384-dimensional vectors."""
 
@@ -623,6 +632,40 @@ class OpenVINOVisionEngine(OpenVINOEngine):
         return handle
 
 
+# --- Speech-to-text engine -------------------------------------------------
+
+
+class OpenVINOWhisperEngine(BaseEngine):
+    """Wrap ``openvino_genai.WhisperPipeline`` for speech transcription."""
+
+    backend = "openvino-whisper"
+
+    def __init__(self, model_id: str, model_path: str, device: str) -> None:
+        import openvino_genai as ov_genai
+
+        if not hasattr(ov_genai, "WhisperPipeline"):
+            raise RuntimeError(
+                "This OpenVINO GenAI version does not provide WhisperPipeline. "
+                "Upgrade openvino-genai."
+            )
+        self.model_id = model_id
+        self.model_path = str(model_path)
+        self.device = normalize_device(device)
+        self._closed = False
+        self._pipe = ov_genai.WhisperPipeline(self.model_path, self.device)
+
+    def transcribe(self, audio: list[float], **kwargs: Any) -> Any:
+        if self._closed:
+            raise RuntimeError("Whisper pipeline is closed.")
+        return self._pipe.generate(audio, **kwargs)
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._pipe = None
+
+
 # --- Embedding engine ------------------------------------------------------
 
 
@@ -882,10 +925,14 @@ def create_engine(
     backend_lower = backend.lower()
     is_rerank = "rerank" in backend_lower
     is_embedding = "embedding" in backend_lower
+    is_whisper = "whisper" in backend_lower
     is_vision = multimodal.backend_supports_vision(backend_lower)
 
     if force_mock or not is_openvino_available():
         reason = "forced" if force_mock else "OpenVINO not installed"
+        if is_whisper:
+            logger.info("Using MOCK Whisper engine for '%s' (%s)", model_id, reason)
+            return MockWhisperEngine(model_id, model_path, device if force_mock else "MOCK")
         if is_rerank:
             logger.info("Using MOCK rerank engine for '%s' (%s)", model_id, reason)
             return MockRerankEngine(model_id, model_path, device if force_mock else "MOCK")
@@ -914,6 +961,8 @@ def create_engine(
         )
     if is_embedding:
         return OpenVINOEmbeddingEngine(model_id, model_path, device, plugin_config)
+    if is_whisper:
+        return OpenVINOWhisperEngine(model_id, model_path, device)
     if is_vision:
         return OpenVINOVisionEngine(
             model_id,

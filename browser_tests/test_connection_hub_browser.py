@@ -339,3 +339,68 @@ def test_embedding_playground_validates_identity_and_renders_rankings(
             "inferbridge_engine_id": "a" * 32,
         }
     ]
+
+
+def test_audio_playground_uploads_wav_and_renders_transcription(
+    page: Page, inferbridge_url: str
+) -> None:
+    page.add_init_script("localStorage.setItem('inferbridge.onboarding.auto-opened.v1', '1')")
+    original = page.request.get(
+        f"{inferbridge_url}/internal/connection-hub", headers={"X-OV-LLM-UI": "1"}
+    )
+    assert original.ok, original.text()
+    metadata = original.json()
+    uploads = []
+
+    def hub(route):
+        route.fulfill(json=metadata)
+
+    def transcribe(route):
+        uploads.append(
+            (
+                route.request.headers.get("content-type", ""),
+                route.request.post_data or "",
+            )
+        )
+        route.fulfill(body="A browser transcription.", content_type="text/plain")
+
+    page.route("**/internal/connection-hub", hub)
+    page.route(
+        "**/v1/models/slots",
+        lambda route: route.fulfill(
+            json={
+                "slots": [
+                    {
+                        "role": "audio",
+                        "model": "whisper",
+                        "status": "loaded",
+                        "device": "CPU",
+                    }
+                ]
+            }
+        ),
+    )
+    page.route("**/v1/audio/transcriptions", transcribe)
+    page.goto(inferbridge_url, wait_until="networkidle")
+    page.get_by_label("Toggle settings").click()
+    page.locator("#connection-hub-open").click()
+    page.locator("#ch-audio-file").set_input_files(
+        {
+            "name": "speech.wav",
+            "mimeType": "audio/wav",
+            "buffer": b"RIFF synthetic WAV",
+        }
+    )
+    page.locator("#ch-audio-language").fill("en")
+    page.locator("#ch-audio-format").select_option("text")
+    page.locator("#ch-audio-run").click()
+
+    expect(page.locator("#ch-audio-result")).to_have_text("A browser transcription.")
+    expect(page.locator("#ch-audio-message")).to_have_text("Transcribed with whisper.")
+    assert len(uploads) == 1
+    content_type, body = uploads[0]
+    assert content_type.startswith("multipart/form-data; boundary=")
+    assert 'filename="speech.wav"' in body
+    assert 'name="model"' in body and "whisper" in body
+    assert 'name="language"' in body and "en" in body
+    assert 'name="response_format"' in body and "text" in body

@@ -46,11 +46,11 @@ the requested OpenVINO runtime/device. See [Context budget](CONTEXT_BUDGET.md).
 
 Returns an OpenAI-style model list. InferBridge includes local lifecycle status as an additional field.
 
-Exact model IDs are strict across Chat Completions, Responses, embeddings and rerank. An unknown exact ID returns `404`; InferBridge never silently substitutes the configured default or another loaded engine. The documented `model=auto` and `model=auto:<profile>` advisor selectors remain explicit exceptions that intentionally choose among compatible loaded generation models.
+Exact model IDs are strict across Chat Completions, Responses, embeddings, rerank and audio transcriptions. An unknown exact ID returns `404`; InferBridge never silently substitutes the configured default or another loaded engine. The documented `model=auto` and `model=auto:<profile>` advisor selectors remain explicit exceptions that intentionally choose among compatible loaded generation models.
 
 ### Resident model slots (local extension)
 
-InferBridge keeps at most **one resident model per role**: one `chat` model (text generation or vision), one `embedding` model and one `rerank` model. The role always comes from the catalog `backend` (`openvino-embeddings` → `embedding`, `openvino-rerank` → `rerank`, everything else → `chat`); clients never choose it. Requests keep routing by their exact `model` id, each engine keeps its own lock, so slots serve concurrently while each slot is serialized.
+InferBridge keeps at most **one resident model per role**: one `chat` model (text generation or vision), one `embedding` model, one `rerank` model and one `audio` model for speech-to-text. The role always comes from the catalog `backend` (`openvino-embeddings` → `embedding`, `openvino-rerank` → `rerank`, `openvino-whisper` → `audio`, other backends → `chat`); clients never choose it. Requests keep routing by their exact `model` id, each engine keeps its own lock, so slots serve concurrently while each slot is serialized.
 
 `GET /v1/models` adds three local fields per `data[]` item, `role`, `loaded` and `device` (engine-reported, `null` when not loaded), and a top-level `slots` array. `GET /v1/models/slots` returns the same array:
 
@@ -61,7 +61,9 @@ InferBridge keeps at most **one resident model per role**: one `chat` model (tex
    "memory_estimate_gib": 1.6, "loading_model": null},
   {"role": "embedding", "label": "Embeddings", "model": null, "name": null, "device": null,
    "status": "empty", "busy": false, "can_unload": false, "memory_estimate_gib": null, "loading_model": null},
-  {"role": "rerank", "...": "..."}
+  {"role": "rerank", "...": "..."},
+  {"role": "audio", "label": "Speech-to-text", "model": null, "name": null, "device": null,
+   "status": "empty", "busy": false, "can_unload": false, "memory_estimate_gib": null, "loading_model": null}
 ]}
 ```
 
@@ -71,7 +73,7 @@ InferBridge keeps at most **one resident model per role**: one `chat` model (tex
 
 `POST /v1/models/load` accepts two optional fields:
 
-- `slot`: `chat`, `embedding` or `rerank`. It must match the model's role; a mismatch returns `400` instead of being coerced.
+- `slot`: `chat`, `embedding`, `rerank` or `audio`. It must match the model's role; a mismatch returns `400` instead of being coerced.
 - `allow_resource_risk` (default `false`): load even when the preflight refuses.
 
 Loading a model **replaces only the resident model of the same role**; the other slots stay loaded. A device switch of the same model keeps the existing handoff (the old engine serves until the new one compiles). If the model being replaced is busy (serving, queued or switching) or applying a context change, the load returns `409`. Before a model joins *other* resident slots, the combined memory is estimated and the load returns `409` with a friendly `detail` when the new model clearly cannot fit in free RAM (plus what the replaced model frees), or when it would be a second engine on the Intel NPU; set `allow_resource_risk: true` to load anyway. Tight memory or GPU memory only warns (the warning is appended to `message`). The first model on an empty engine keeps the previous single-model behavior. The response adds `slot`, and when a plan was computed `memory` (the plan) and `replaced` (the model id it replaced). In mock mode the NPU rule only warns.
@@ -220,9 +222,27 @@ Request fields and limits:
 
 Response: `{"id", "object": "rerank", "model", "results": [{"index", "relevance_score", "document"?}], "usage": {"prompt_tokens", "total_tokens"}}`. Results are sorted by `relevance_score` descending (ties by original index); `index` refers to the request's `documents`. For single-logit cross-encoders the score is the sigmoid of the logit (0–1), comparable within one model and query only. Usage counts are estimates. A non-reranker model returns `400` and is equally rejected by generation and embedding routes; an unknown model returns `404`; native scoring failures return a generic `500`. Each query/document pair is truncated to the model's `max_context_len`. See [Reranking](RERANK.md).
 
+### `POST /v1/audio/transcriptions`
+
+OpenAI-compatible speech-to-text using the resident `openvino-whisper` model (`audio` slot). Send `multipart/form-data` with:
+
+- `file` (required): uncompressed PCM WAV, mono or stereo, 16 kHz, 8/16/24/32-bit.
+- `model` (required): exact model ID.
+- `response_format` (optional): `json` (default), `text`, `verbose_json`, `srt` or `vtt`.
+- `language` (optional): two- or three-letter language code.
+- `prompt` (optional): initial transcription prompt, up to 1,000 characters.
+- `temperature` (optional): 0–1, default 0.
+
+Uploads are limited to 25 MiB and 600 seconds. Stereo is downmixed to mono and PCM samples are normalized for Whisper. Compressed audio and other formats are rejected. `verbose_json` includes `task`, `language`, `duration`, `text` and timestamped `segments`.
+
+```shell
+curl -F "file=@speech.wav" -F "model=whisper-model-id" \
+  -F "response_format=json" http://127.0.0.1:8000/v1/audio/transcriptions
+```
+
 ### Shared PCs (multi-node extension)
 
-Chat, Responses, embeddings and rerank requests that name a model can be served by a paired InferBridge PC. The hub compares expected finish times using local replica throughput, peer generation or request throughput, in-flight work and polling round-trip time. A conservative cold-start estimate is used and stale measurements decay toward it; embedding and rerank speeds are tracked separately from generation. Every response carries `X-InferBridge-Node` naming the PC that ran it. `GET /v1/models` adds `peers` to models loaded on paired PCs. It also lists models loaded only on a paired PC, with `owned_by: "peer:<name>"`. Code-based pairing returns a self-signed certificate and SHA-256 fingerprint; subsequent peer traffic uses HTTPS on the worker's port plus one and pins that certificate. mDNS never establishes a trust pin. Ambiguous failures after dispatch return `502` instead of risking duplicate execution. Pairing, discovery and the `/v1/cluster/*` routes are described in [Shared PCs](MULTI_NODE.md).
+Chat, Responses, embeddings, rerank and audio requests that name a model can be served by a paired InferBridge PC. The hub compares expected finish times using local replica throughput, peer generation or request throughput, in-flight work and polling round-trip time. A conservative cold-start estimate is used and stale measurements decay toward it; embedding, rerank and audio speeds are tracked separately from generation. Every response carries `X-InferBridge-Node` naming the PC that ran it. `GET /v1/models` adds `peers` to models loaded on paired PCs. It also lists models loaded only on a paired PC, with `owned_by: "peer:<name>"`. Code-based pairing returns a self-signed certificate and SHA-256 fingerprint; subsequent peer traffic uses HTTPS on the worker's port plus one and pins that certificate. mDNS never establishes a trust pin. Ambiguous failures after dispatch return `502` instead of risking duplicate execution. Pairing, discovery and the `/v1/cluster/*` routes are described in [Shared PCs](MULTI_NODE.md).
 
 ## Local management routes
 

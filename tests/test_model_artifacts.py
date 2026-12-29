@@ -112,3 +112,24 @@ def test_language_model_artifact_is_ready(tmp_path):
     assert result.ready is True
     assert result.ir_xml == model_dir / "openvino_language_model.xml"
     assert result.ir_bin == model_dir / "openvino_language_model.bin"
+
+
+def test_whisper_artifact_requires_complete_encoder_decoder_and_generation_config(tmp_path):
+    model_dir = _write_ready_model(tmp_path, "openvino_encoder_model.xml")
+    for name in ("openvino_decoder_model.xml", "openvino_decoder_with_past_model.xml"):
+        (model_dir / name).write_text(_VALID_IR_XML, encoding="utf-8")
+        (model_dir / name).with_suffix(".bin").write_bytes(b"weights")
+    (model_dir / "generation_config.json").write_text("{}", encoding="utf-8")
+
+    result = validate_openvino_model_dir(model_dir, thorough=True)
+
+    assert result.ready is True
+    assert result.ir_xml == model_dir / "openvino_encoder_model.xml"
+
+
+def test_whisper_artifact_missing_decoder_is_not_ready(tmp_path):
+    model_dir = _write_ready_model(tmp_path, "openvino_encoder_model.xml")
+    result = validate_openvino_model_dir(model_dir)
+
+    assert result.ready is False
+    assert "openvino_decoder_model.xml" in result.reason

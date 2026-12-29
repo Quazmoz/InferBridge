@@ -122,10 +122,10 @@ async function api(url, options = {}) {
 // model can stay loaded together.
 function roleOf(item) {
   const backend = String(item?.backend || '').toLowerCase();
-  return backend.includes('rerank') ? 'rerank' : backend.includes('embedding') ? 'embedding' : 'chat';
+  return backend.includes('whisper') ? 'audio' : backend.includes('rerank') ? 'rerank' : backend.includes('embedding') ? 'embedding' : 'chat';
 }
-const ROLE_BADGES = {chat: 'Chat', embedding: 'Embeddings', rerank: 'Reranker'};
-const LOAD_LABELS = {chat: 'Load', embedding: 'Load as embedding model', rerank: 'Load as reranker'};
+const ROLE_BADGES = {chat: 'Chat', embedding: 'Embeddings', rerank: 'Reranker', audio: 'Speech-to-text'};
+const LOAD_LABELS = {chat: 'Load', embedding: 'Load as embedding model', rerank: 'Load as reranker', audio: 'Load for speech-to-text'};
 
 
 function resetImportPanel() {

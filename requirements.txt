@@ -10,6 +10,7 @@ openvino-genai>=2025.1.0
 
 # --- Web server stack ---
 fastapi>=0.110.0
+python-multipart>=0.0.20
 uvicorn[standard]>=0.27.0
 pydantic>=2.6.0
 # Async client used by the Hugging Face model search endpoint.

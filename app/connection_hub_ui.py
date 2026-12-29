@@ -243,6 +243,28 @@ Bananas are yellow.</textarea>
       <div class="ch-message" id="ch-embedding-message" role="status" aria-live="polite"></div>
     </section>
 
+    <section class="ch-section" aria-labelledby="ch-audio-heading">
+      <h4 id="ch-audio-heading">Speech-to-text playground</h4>
+      <p class="ch-hint" id="ch-audio-hint">Load a speech-to-text model from the Model Library to transcribe a WAV recording.</p>
+      <div class="ch-rerank-form">
+        <label class="ch-field-label" for="ch-audio-file">Audio (PCM WAV, 16 kHz, up to 25 MiB)</label>
+        <input class="ch-select" id="ch-audio-file" type="file" accept=".wav,audio/wav">
+        <label class="ch-field-label" for="ch-audio-language">Language (optional, e.g. en)</label>
+        <input class="ch-select" id="ch-audio-language" type="text" maxlength="3" autocomplete="off">
+        <label class="ch-field-label" for="ch-audio-format">Output format</label>
+        <select class="ch-select" id="ch-audio-format">
+          <option value="json">JSON</option>
+          <option value="text">Plain text</option>
+          <option value="verbose_json">Verbose JSON</option>
+          <option value="srt">SRT subtitles</option>
+          <option value="vtt">WebVTT subtitles</option>
+        </select>
+        <button type="button" class="ch-btn" id="ch-audio-run" disabled>Transcribe audio</button>
+      </div>
+      <pre class="ch-code" id="ch-audio-result" aria-label="Transcription output"></pre>
+      <div class="ch-message" id="ch-audio-message" role="status" aria-live="polite"></div>
+    </section>
+
     <section class="ch-section" aria-labelledby="ch-rerank-heading">
       <h4 id="ch-rerank-heading">Rerank for RAG</h4>
       <p class="ch-hint" id="ch-rerank-hint">POST /v1/rerank (Cohere/Jina compatible) scores documents against a query with the loaded reranker. Use it as the external reranker in Open WebUI, LlamaIndex or Dify.</p>
@@ -354,6 +376,8 @@ function curlSnippet() {
     return `${POSIX ? 'curl' : 'curl.exe'} "${base}/models"${auth}`;
 }
 let embeddingController = null;
+let audioController = null;
+let audioModel = '';
 function resetEmbedding() {
     embeddingController?.abort();
     embeddingController = null;
@@ -362,6 +386,17 @@ function resetEmbedding() {
     $('#ch-embedding-message').textContent = '';
     $('#ch-embedding-run').disabled = true;
     $('#ch-embedding-texts').disabled = false;
+}
+function resetAudio() {
+    audioController?.abort();
+    audioController = null;
+    audioModel = '';
+    $('#ch-audio-result').textContent = '';
+    $('#ch-audio-message').textContent = '';
+    $('#ch-audio-run').disabled = true;
+    $('#ch-audio-file').disabled = false;
+    $('#ch-audio-language').disabled = false;
+    $('#ch-audio-format').disabled = false;
 }
 async function embeddingJson(response) {
     if (!response.ok) throw new Error('Embedding API request failed (HTTP ' + response.status + ').');
@@ -418,7 +453,7 @@ async function getEmbeddingSlot(signal) {
         && row.model.length <= 512 && typeof row.engine_id === 'string'
         && /^[0-9a-f]{32}$/.test(row.engine_id));
 }
-async function verifyEmbeddingHub(expected, signal) {
+async function verifyHubInstance(expected, signal) {
     const fresh = await api(META_PATH, {signal});
     if (typeof expected !== 'string' || !/^[0-9a-f]{32}$/.test(expected)
         || fresh?.hub_instance_id !== expected || fresh.runtime_state !== 'available')
@@ -442,7 +477,7 @@ async function runEmbedding() {
     $('#ch-embedding-run').disabled = true; $('#ch-embedding-texts').disabled = true;
     status.textContent = 'Checking the resident embedding model...';
     try {
-        await verifyEmbeddingHub(instance, controller.signal);
+        await verifyHubInstance(instance, controller.signal);
         const slot = await getEmbeddingSlot(controller.signal);
         if (!slot) throw new Error('No verified embedding model loaded. Load an embedding model or update the local engine.');
         if (embeddingController !== controller) return;
@@ -456,7 +491,7 @@ async function runEmbedding() {
         const outcome = embeddingOutcome(await embeddingJson(response), slot.model, texts.length);
         const elapsed = Math.round(performance.now() - start);
         const current = await getEmbeddingSlot(controller.signal);
-        await verifyEmbeddingHub(instance, controller.signal);
+        await verifyHubInstance(instance, controller.signal);
         if (embeddingController !== controller) return;
         if (browserApiKey() !== key) throw new Error('API key changed. Run a new check.');
         if (current?.model !== slot.model || current.device !== slot.device
@@ -499,6 +534,121 @@ async function runEmbedding() {
             embeddingController = null;
             $('#ch-embedding-run').disabled = !metadata || modal.classList.contains('hidden');
             $('#ch-embedding-texts').disabled = false;
+        }
+    }
+}
+async function getAudioSlot(signal) {
+    const response = await fetch('/v1/models/slots', {headers: uiHeaders(false, true), signal,
+        cache: 'no-store', redirect: 'error'});
+    let body = null;
+    try { body = await response.json(); } catch {}
+    if (!response.ok) throw new Error(apiError(body, response.status));
+    return (Array.isArray(body?.slots) ? body.slots : []).find(row => row?.role === 'audio'
+        && row.status === 'loaded' && typeof row.model === 'string'
+        && row.model.length > 0 && row.model.length <= 512);
+}
+async function loadAudioSlot(controller) {
+    try {
+        const slot = await getAudioSlot(controller.signal);
+        if (controller !== activeController || controller.signal.aborted) return;
+        audioModel = slot?.model || '';
+        $('#ch-audio-hint').textContent = audioModel
+            ? `Transcribe WAV recordings with ${audioModel}.`
+            : 'No speech-to-text model is loaded. Load one from the Model Library ("Load for speech-to-text").';
+        $('#ch-audio-run').disabled = !audioModel || modal.classList.contains('hidden');
+    } catch (error) {
+        if (controller !== activeController || controller.signal.aborted) return;
+        audioModel = '';
+        $('#ch-audio-hint').textContent = error instanceof Error
+            ? error.message : 'The speech-to-text slot could not be checked.';
+        $('#ch-audio-run').disabled = true;
+    }
+}
+async function runAudio() {
+    if (audioController || !metadata || modal.classList.contains('hidden')) return;
+    const file = $('#ch-audio-file').files?.[0];
+    const status = $('#ch-audio-message');
+    const output = $('#ch-audio-result');
+    output.textContent = '';
+    status.classList.remove('error');
+    if (!file) {
+        status.textContent = 'Choose a WAV recording to transcribe.';
+        status.classList.add('error');
+        return;
+    }
+    if (file.size > 25 * 1024 * 1024) {
+        status.textContent = 'Audio upload exceeds 25 MiB.';
+        status.classList.add('error');
+        return;
+    }
+    const language = String($('#ch-audio-language').value || '').trim();
+    if (language && !/^[A-Za-z]{2,3}$/.test(language)) {
+        status.textContent = 'Language must be a two- or three-letter code.';
+        status.classList.add('error');
+        return;
+    }
+    const controller = new AbortController();
+    audioController = controller;
+    const timeout = setTimeout(() => controller.abort(), 600000);
+    const key = browserApiKey();
+    const instance = metadata.hub_instance_id;
+    const responseFormat = $('#ch-audio-format').value;
+    $('#ch-audio-run').disabled = true;
+    $('#ch-audio-file').disabled = true;
+    $('#ch-audio-language').disabled = true;
+    $('#ch-audio-format').disabled = true;
+    status.textContent = 'Checking the resident speech-to-text model...';
+    try {
+        await verifyHubInstance(instance, controller.signal);
+        const slot = await getAudioSlot(controller.signal);
+        if (!slot) throw new Error('No speech-to-text model is loaded. Load one from the Model Library.');
+        if (audioController !== controller) return;
+        if (browserApiKey() !== key) throw new Error('API key changed. Run a new transcription.');
+        status.textContent = 'Transcribing audio locally...';
+        const form = new FormData();
+        form.append('file', file, file.name);
+        form.append('model', slot.model);
+        form.append('response_format', responseFormat);
+        if (language) form.append('language', language);
+        const response = await fetch('/v1/audio/transcriptions', {
+            method: 'POST', headers: uiHeaders(false, true), signal: controller.signal,
+            redirect: 'error', cache: 'no-store', body: form,
+        });
+        if (!response.ok) {
+            let body = null;
+            try { body = await response.json(); } catch {}
+            throw new Error(apiError(body, response.status));
+        }
+        const result = responseFormat === 'json' || responseFormat === 'verbose_json'
+            ? await response.json() : await response.text();
+        if (responseFormat === 'json' || responseFormat === 'verbose_json') {
+            if (typeof result?.text !== 'string') throw new Error('Invalid transcription response.');
+            output.textContent = responseFormat === 'verbose_json'
+                ? JSON.stringify(result, null, 2) : result.text;
+        } else {
+            output.textContent = result;
+        }
+        const current = await getAudioSlot(controller.signal);
+        await verifyHubInstance(instance, controller.signal);
+        if (audioController !== controller) return;
+        if (browserApiKey() !== key) throw new Error('API key changed. Run a new transcription.');
+        if (current?.model !== slot.model || current.device !== slot.device)
+            throw new Error('The speech-to-text slot changed. Run a new transcription.');
+        status.textContent = `Transcribed with ${slot.model}.`;
+    } catch (error) {
+        if (audioController !== controller) return;
+        status.textContent = controller.signal.aborted
+            ? 'Transcription timed out; completion may be unknown.'
+            : error instanceof Error ? error.message : 'Transcription failed.';
+        status.classList.add('error');
+    } finally {
+        clearTimeout(timeout);
+        if (audioController === controller) {
+            audioController = null;
+            $('#ch-audio-run').disabled = !audioModel || modal.classList.contains('hidden');
+            $('#ch-audio-file').disabled = false;
+            $('#ch-audio-language').disabled = false;
+            $('#ch-audio-format').disabled = false;
         }
     }
 }
@@ -664,6 +814,7 @@ function renderMetadata() {
 }
 async function loadMetadata(preserveMessage = false) {
     resetEmbedding();
+    resetAudio();
     activeController?.abort();
     const controller = new AbortController();
     activeController = controller;
@@ -675,6 +826,7 @@ async function loadMetadata(preserveMessage = false) {
         metadata = fresh;
         renderMetadata();
         $('#ch-embedding-run').disabled = !metadata || modal.classList.contains('hidden');
+        void loadAudioSlot(controller);
         void loadRerankSlot();
     } catch (error) {
         if (controller !== activeController || controller.signal.aborted || error?.name === 'AbortError') return;
@@ -713,6 +865,7 @@ async function openHub(source) {
 }
 function closeHub() {
     resetEmbedding();
+    resetAudio();
     modal.classList.add('hidden'); modal.setAttribute('aria-hidden','true');
     activeController?.abort();
     document.getElementById('app')?.removeAttribute('inert');
@@ -733,6 +886,11 @@ modal.addEventListener('click', event => {
 modal.addEventListener('click', event => { const button = event.target.closest('[data-copy-target]'); if (button) { const kind = button.dataset.copyTarget; const labels = {base:'Base URL',key:'API key placeholder',model:'Model ID',python:'Python example',curl:'curl example',rerank:'Rerank curl example'}; void copy(kind, labels[kind] || 'Value'); return; } if (event.target === modal) closeHub(); });
 $('#ch-rerank-run').addEventListener('click', () => { void runRerank(); });
 $('#ch-embedding-run').addEventListener('click', () => { void runEmbedding(); });
+$('#ch-audio-run').addEventListener('click', () => { void runAudio(); });
+$('#ch-audio-file').addEventListener('change', () => {
+    $('#ch-audio-result').textContent = '';
+    $('#ch-audio-message').textContent = '';
+});
 $('#ch-embedding-texts').addEventListener('input', () => {
     $('#ch-embedding-results').replaceChildren();
     $('#ch-embedding-matrix').replaceChildren();

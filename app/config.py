@@ -165,7 +165,7 @@ class Settings:
         install_huggingface_metadata_safety()
         install_huggingface_access_manager_extension()
         install_huggingface_manager_safety()
-        # One resident model per role (chat, embedding, rerank). Wraps the composed
+        # One resident model per role (chat, embedding, rerank, audio). Wraps the composed
         # scheduler so deferred post-conversion loads also replace their slot.
         install_model_slots()
         # Install watchdogs last so late cancellation and recovery wrappers cannot

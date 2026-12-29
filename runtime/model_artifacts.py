@@ -14,7 +14,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.etree import ElementTree
 
-_IR_MARKERS = ("openvino_model.xml", "openvino_language_model.xml")
+_IR_MARKERS = (
+    "openvino_model.xml",
+    "openvino_language_model.xml",
+    "openvino_encoder_model.xml",
+)
 _CONFIG_FILENAME = "config.json"
 _XML_PROBE_BYTES = 4096
 _MAX_CONFIG_BYTES = 4 * 1024 * 1024
@@ -101,6 +105,7 @@ def validate_openvino_model_dir(
 
     A ready directory must contain a structurally complete primary IR XML file, its
     non-empty sibling BIN weights file, and a valid JSON object in ``config.json``.
+    Whisper exports additionally require their decoder IRs and generation config.
     Frequent status checks use a bounded XML probe. Transaction publication sets
     ``thorough=True`` to parse the complete XML stream exactly once before replacing a
     previously runnable model.
@@ -133,6 +138,23 @@ def validate_openvino_model_dir(
         if not _valid_config(config):
             failures.append(f"{_CONFIG_FILENAME} is missing, empty, oversized, or invalid")
             continue
+        if marker == "openvino_encoder_model.xml":
+            required = (
+                "openvino_decoder_model.xml",
+                "openvino_decoder_with_past_model.xml",
+            )
+            missing = [
+                name
+                for name in required
+                if not _valid_ir_xml_probe(directory / name)
+                or not _nonempty_file((directory / name).with_suffix(".bin"))
+            ]
+            if missing:
+                failures.append(f"Whisper decoder artifacts are missing or incomplete: {', '.join(missing)}")
+                continue
+            if not _valid_config(directory / "generation_config.json"):
+                failures.append("generation_config.json is missing or invalid")
+                continue
 
         return ModelArtifactValidation(
             True,
