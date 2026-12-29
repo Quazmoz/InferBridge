@@ -172,10 +172,13 @@ MODEL_LIFECYCLE_EXTENSION_JS = r"""
     return 'unavailable';
   };
 
-  // Only a loaded model in the same slot role (chat, embedding, rerank) is replaced;
+  // Only a loaded model in the same slot role is replaced;
   // models in the other slots stay resident.
   const roleOf = (model) => (model && model.role) || 'chat';
-  const roleLabel = (role) => ({ chat: 'chat', embedding: 'embedding', rerank: 'reranker' }[role] || 'chat');
+  const roleLabel = (role) => ({
+    chat: 'chat', embedding: 'embedding', rerank: 'reranker',
+    audio: 'speech-to-text', image: 'image-generation'
+  }[role] || 'chat');
   const loadedPeersFor = (modelId) => {
     const target = availableModels.get(modelId);
     return Array.from(availableModels.values())

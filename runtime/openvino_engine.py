@@ -227,6 +227,35 @@ class MockWhisperEngine(MockEngine):
         return f"Mock transcription for {len(audio) / 16000:.1f} seconds of audio."
 
 
+class MockImageGenerationEngine(MockEngine):
+    """Mock image-generation engine for API and browser testing."""
+
+    backend = "mock-image-generation"
+
+    def generate_png(
+        self,
+        prompt: str,
+        *,
+        width: int,
+        height: int,
+        num_images: int,
+        num_inference_steps: int,
+        guidance_scale: float,
+        seed: int | None = None,
+        negative_prompt: str | None = None,
+    ) -> list[bytes]:
+        from io import BytesIO
+
+        from PIL import Image
+
+        images = []
+        for _ in range(num_images):
+            output = BytesIO()
+            Image.new("RGB", (width, height), color=(32, 48, 64)).save(output, format="PNG")
+            images.append(output.getvalue())
+        return images
+
+
 class MockEmbeddingEngine(BaseEngine):
     """Mock embedding engine returning deterministic 384-dimensional vectors."""
 
@@ -666,6 +695,77 @@ class OpenVINOWhisperEngine(BaseEngine):
         self._pipe = None
 
 
+# --- Image-generation engine ----------------------------------------------
+
+
+class OpenVINOImageGenerationEngine(BaseEngine):
+    """Wrap ``openvino_genai.Text2ImagePipeline``."""
+
+    backend = "openvino-image-generation"
+
+    def __init__(self, model_id: str, model_path: str, device: str) -> None:
+        import openvino_genai as ov_genai
+
+        if not hasattr(ov_genai, "Text2ImagePipeline"):
+            raise RuntimeError(
+                "This OpenVINO GenAI version does not provide Text2ImagePipeline. "
+                "Upgrade openvino-genai."
+            )
+        self.model_id = model_id
+        self.model_path = str(model_path)
+        self.device = normalize_device(device)
+        self._closed = False
+        self._pipe = ov_genai.Text2ImagePipeline(self.model_path, self.device)
+
+    def generate_png(
+        self,
+        prompt: str,
+        *,
+        width: int,
+        height: int,
+        num_images: int,
+        num_inference_steps: int,
+        guidance_scale: float,
+        seed: int | None = None,
+        negative_prompt: str | None = None,
+    ) -> list[bytes]:
+        from io import BytesIO
+
+        from PIL import Image
+
+        if self._closed:
+            raise RuntimeError("Image-generation pipeline is closed.")
+        options: dict[str, Any] = {
+            "width": width,
+            "height": height,
+            "num_images_per_prompt": num_images,
+            "num_inference_steps": num_inference_steps,
+            "guidance_scale": guidance_scale,
+        }
+        if seed is not None:
+            options["rng_seed"] = seed
+        if negative_prompt:
+            options["negative_prompt"] = negative_prompt
+        result = self._pipe.generate(prompt, **options)
+        pixels = result.data
+        expected_shape = (num_images, height, width, 3)
+        if tuple(pixels.shape) != expected_shape or getattr(pixels.dtype, "name", "") != "uint8":
+            raise RuntimeError("Text2ImagePipeline returned an unexpected image tensor.")
+
+        images = []
+        for frame in pixels:
+            output = BytesIO()
+            Image.fromarray(frame).save(output, format="PNG")
+            images.append(output.getvalue())
+        return images
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        self._pipe = None
+
+
 # --- Embedding engine ------------------------------------------------------
 
 
@@ -919,13 +1019,14 @@ def create_engine(
     batch_size: int = 1,
     batch_cache_gib: int = 0,
 ) -> BaseEngine:
-    """Create the configured text, embedding, or vision engine."""
+    """Create the configured text, embedding, vision, audio, or image engine."""
 
     device = normalize_device(device)
     backend_lower = backend.lower()
     is_rerank = "rerank" in backend_lower
     is_embedding = "embedding" in backend_lower
     is_whisper = "whisper" in backend_lower
+    is_image_generation = "image-generation" in backend_lower
     is_vision = multimodal.backend_supports_vision(backend_lower)
 
     if force_mock or not is_openvino_available():
@@ -933,6 +1034,9 @@ def create_engine(
         if is_whisper:
             logger.info("Using MOCK Whisper engine for '%s' (%s)", model_id, reason)
             return MockWhisperEngine(model_id, model_path, device if force_mock else "MOCK")
+        if is_image_generation:
+            logger.info("Using MOCK image-generation engine for '%s' (%s)", model_id, reason)
+            return MockImageGenerationEngine(model_id, model_path, device if force_mock else "MOCK")
         if is_rerank:
             logger.info("Using MOCK rerank engine for '%s' (%s)", model_id, reason)
             return MockRerankEngine(model_id, model_path, device if force_mock else "MOCK")
@@ -963,6 +1067,8 @@ def create_engine(
         return OpenVINOEmbeddingEngine(model_id, model_path, device, plugin_config)
     if is_whisper:
         return OpenVINOWhisperEngine(model_id, model_path, device)
+    if is_image_generation:
+        return OpenVINOImageGenerationEngine(model_id, model_path, device)
     if is_vision:
         return OpenVINOVisionEngine(
             model_id,

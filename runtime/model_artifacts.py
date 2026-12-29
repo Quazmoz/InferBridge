@@ -96,6 +96,64 @@ def _valid_config(path: Path) -> bool:
     return isinstance(payload, dict)
 
 
+def _validate_image_pipeline(directory: Path, *, thorough: bool) -> ModelArtifactValidation:
+    manifest = directory / "model_index.json"
+    try:
+        if not manifest.is_file() or manifest.stat().st_size > _MAX_CONFIG_BYTES:
+            return ModelArtifactValidation(
+                False, "text-to-image model_index.json is missing or oversized"
+            )
+        with manifest.open("rb") as stream:
+            raw = stream.read(_MAX_CONFIG_BYTES + 1)
+        if len(raw) > _MAX_CONFIG_BYTES:
+            return ModelArtifactValidation(
+                False, "text-to-image model_index.json is missing or oversized"
+            )
+        payload = json.loads(raw.decode("utf-8-sig"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return ModelArtifactValidation(False, "text-to-image model_index.json is invalid")
+    if not isinstance(payload, dict) or not isinstance(payload.get("_class_name"), str):
+        return ModelArtifactValidation(False, "text-to-image model_index.json is invalid")
+
+    components = ["text_encoder", "unet", "vae_decoder"]
+    if "text_encoder_2" in payload:
+        components.append("text_encoder_2")
+    for component in ("tokenizer", "tokenizer_2", "scheduler"):
+        if component == "tokenizer" or component in payload:
+            config_name = (
+                "scheduler_config.json" if component == "scheduler" else "tokenizer_config.json"
+            )
+            if not _valid_config(directory / component / config_name):
+                return ModelArtifactValidation(
+                    False, f"text-to-image component '{component}' is missing or incomplete"
+                )
+
+    unet_xml: Path | None = None
+    unet_bin: Path | None = None
+    for component in components:
+        component_dir = directory / component
+        ir_xml = component_dir / "openvino_model.xml"
+        ir_bin = component_dir / "openvino_model.bin"
+        if (
+            not _valid_ir_xml_probe(ir_xml)
+            or (thorough and not _valid_ir_xml_full(ir_xml))
+            or not _nonempty_file(ir_bin)
+            or not _valid_config(component_dir / _CONFIG_FILENAME)
+        ):
+            return ModelArtifactValidation(
+                False, f"text-to-image component '{component}' is missing or incomplete"
+            )
+        if component == "unet":
+            unet_xml, unet_bin = ir_xml, ir_bin
+
+    return ModelArtifactValidation(
+        True,
+        "OpenVINO text-to-image pipeline components are present",
+        ir_xml=unet_xml,
+        ir_bin=unet_bin,
+    )
+
+
 def validate_openvino_model_dir(
     model_dir: str | Path,
     *,
@@ -150,7 +208,9 @@ def validate_openvino_model_dir(
                 or not _nonempty_file((directory / name).with_suffix(".bin"))
             ]
             if missing:
-                failures.append(f"Whisper decoder artifacts are missing or incomplete: {', '.join(missing)}")
+                failures.append(
+                    f"Whisper decoder artifacts are missing or incomplete: {', '.join(missing)}"
+                )
                 continue
             if not _valid_config(directory / "generation_config.json"):
                 failures.append("generation_config.json is missing or invalid")
@@ -164,6 +224,8 @@ def validate_openvino_model_dir(
         )
 
     if not found_marker:
+        if (directory / "model_index.json").exists():
+            return _validate_image_pipeline(directory, thorough=thorough)
         return ModelArtifactValidation(False, "primary OpenVINO IR XML file is missing")
     return ModelArtifactValidation(False, "; ".join(failures) or "model output is incomplete")
 

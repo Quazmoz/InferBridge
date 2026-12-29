@@ -372,6 +372,28 @@ def test_resolve_from_catalog_includes_safe_execution_policy(monkeypatch, tmp_pa
     assert trusted is True
 
 
+def test_resolve_from_catalog_selects_text_to_image_for_image_generation(monkeypatch, tmp_path):
+    catalog = {
+        "image": {
+            "model_path": "models/openvino/image",
+            "source_model": "org/image",
+            "backend": "openvino-image-generation",
+            "max_output_tokens": 0,
+        }
+    }
+    catalog_file = tmp_path / "models.json"
+    catalog_file.write_text(json.dumps(catalog), encoding="utf-8")
+    monkeypatch.setenv("OV_LLM_MODELS_FILE", str(catalog_file))
+
+    source, output_dir, _weight_format, task, _trusted = mc._resolve_from_catalog(
+        "image", include_task=True
+    )
+
+    assert source == "org/image"
+    assert output_dir.name == "image"
+    assert task == "text-to-image"
+
+
 def test_main_by_id_uses_catalog_weight_format(monkeypatch, tmp_path, capsys):
     catalog = {
         "m1-fp16": {

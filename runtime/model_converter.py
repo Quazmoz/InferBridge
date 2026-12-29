@@ -551,6 +551,8 @@ def _resolve_from_catalog(
         task = "feature-extraction"
     elif "whisper" in backend:
         task = "automatic-speech-recognition"
+    elif "image-generation" in backend:
+        task = "text-to-image"
     elif "vlm" in backend or "vision" in backend:
         task = "image-text-to-text"
     else:

@@ -924,6 +924,7 @@
                                         <ComboBoxItem Content="Text generation" Tag="text-generation" />
                                         <ComboBoxItem Content="Embeddings" Tag="embeddings" />
                                         <ComboBoxItem Content="Image and text" Tag="image-text-to-text" />
+                                        <ComboBoxItem Content="Text to image" Tag="text-to-image" />
                                     </ComboBox>
                                     <Button x:Name="HfSearchButton" Content="Search Hugging Face"
                                             Click="HfSearchButton_Click" IsEnabled="False"

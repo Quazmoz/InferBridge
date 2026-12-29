@@ -119,11 +119,22 @@ VISION_EXTENSION_JS = r"""
         option.textContent = 'Vision + Text (openvino-vlm)';
         customBackend.appendChild(option);
     }
+    if (customBackend && !customBackend.querySelector('option[value="openvino-image-generation"]')) {
+        const option = document.createElement('option');
+        option.value = 'openvino-image-generation';
+        option.textContent = 'Image generation (openvino-image-generation)';
+        customBackend.appendChild(option);
+    }
     customBackend?.addEventListener('change', () => {
         if (customBackend.value === 'openvino-vlm' && customRecommendedDevice?.value === 'NPU') {
             customRecommendedDevice.value = 'GPU';
         }
-        if (customBackend.value === 'openvino-embeddings' || customBackend.value === 'openvino-rerank') {
+        if (customBackend.value === 'openvino-image-generation') {
+            const weightFormat = document.getElementById('custom-weight-format');
+            if (weightFormat) weightFormat.value = 'fp16';
+        }
+        if (customBackend.value === 'openvino-embeddings' || customBackend.value === 'openvino-rerank'
+            || customBackend.value === 'openvino-image-generation') {
             if (customMaxContextLen) customMaxContextLen.value = '512';
             if (customMaxOutputTokens) customMaxOutputTokens.value = '0';
         } else if (customMaxOutputTokens?.value === '0') {
@@ -136,6 +147,12 @@ VISION_EXTENSION_JS = r"""
         const option = document.createElement('option');
         option.value = 'image-text-to-text';
         option.textContent = 'Vision Language Models (VLMs)';
+        hfTask.appendChild(option);
+    }
+    if (hfTask && !hfTask.querySelector('option[value="text-to-image"]')) {
+        const option = document.createElement('option');
+        option.value = 'text-to-image';
+        option.textContent = 'Text-to-Image Models';
         hfTask.appendChild(option);
     }
     document.getElementById('hf-search-results')?.addEventListener('click', event => {

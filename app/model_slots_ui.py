@@ -162,7 +162,7 @@ EXTENSION = UiExtension(
     extension_id=_EXTENSION_ID,
     javascript=MODEL_SLOTS_JS,
     css=MODEL_SLOTS_CSS,
-    description="Resident chat, embedding and reranker models with per-slot Unload.",
+    description="Resident models with per-slot Unload.",
 )
 
 

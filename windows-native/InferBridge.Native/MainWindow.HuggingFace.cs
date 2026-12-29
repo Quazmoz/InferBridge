@@ -441,23 +441,24 @@ public sealed partial class MainWindow
             };
             foreach (string weight in new[] { "int4", "int8", "fp16" })
                 format.Items.Add(new ComboBoxItem { Content = weight, Tag = weight });
-            // Embedding and reranker models score input only: FP16-leaning, no output budget.
-            bool embeddings = model.Backend is "openvino-embeddings" or "openvino-rerank";
-            format.SelectedIndex = embeddings ? 1 : 0;
+            bool noTextOutput = model.Backend is "openvino-embeddings" or "openvino-rerank"
+                or "openvino-image-generation";
+            format.SelectedIndex = model.Backend == "openvino-image-generation" ? 2
+                : noTextOutput ? 1 : 0;
 
             var context = new NumberBox
             {
                 Header = "Max context length (128–262,144 tokens)",
-                Value = embeddings ? 512 : 2048, Minimum = 128, Maximum = 262144,
+                Value = noTextOutput ? 512 : 2048, Minimum = 128, Maximum = 262144,
                 SmallChange = 512, SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
                 ValidationMode = NumberBoxValidationMode.Disabled,
                 HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 230,
             };
             var output = new NumberBox
             {
-                Header = embeddings ? "Max output tokens (embedding and reranker models use 0)" : "Max output tokens",
-                Value = embeddings ? 0 : 512, Minimum = embeddings ? 0 : 1, Maximum = 65536,
-                SmallChange = 64, IsEnabled = !embeddings,
+                Header = noTextOutput ? "Max output tokens (this model type uses 0)" : "Max output tokens",
+                Value = noTextOutput ? 0 : 512, Minimum = noTextOutput ? 0 : 1, Maximum = 65536,
+                SmallChange = 64, IsEnabled = !noTextOutput,
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
                 ValidationMode = NumberBoxValidationMode.Disabled,
                 HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 230,

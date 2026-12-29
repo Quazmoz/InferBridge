@@ -290,7 +290,7 @@ def test_rerank_engines_share_the_embedding_lifecycle_guard():
         engine.rerank("q", ["d"])
 
 
-# --- three resident slots ------------------------------------------------------------
+# --- resident slots ---------------------------------------------------------------
 
 CHAT = "tinyllama-1.1b-chat-fp16"
 
@@ -303,6 +303,8 @@ def test_chat_embedding_and_reranker_stay_resident_together(client):
         "chat": CHAT,
         "embedding": EMBED,
         "rerank": RERANK,
+        "audio": None,
+        "image": None,
     }
     listing = {row["id"]: row for row in client.get("/v1/models").json()["data"]}
     assert listing[RERANK]["role"] == "rerank" and listing[RERANK]["loaded"] is True

@@ -100,6 +100,7 @@ def test_roles_follow_the_catalog_backend():
     assert role_for_backend("mock-embeddings") == "embedding"
     assert role_for_backend("openvino-rerank") == "rerank"
     assert role_for_backend("mock-rerank") == "rerank"
+    assert role_for_backend("openvino-image-generation") == "image"
 
 
 # --- slot routing ------------------------------------------------------------
@@ -127,15 +128,33 @@ def test_chat_and_embedding_stay_resident_and_route_by_model(client):
     assert rows[CHAT]["role"] == "chat" and rows[CHAT]["loaded"] is True
     assert rows[EMBED]["role"] == "embedding" and rows[EMBED]["device"]
     assert rows[OTHER_CHAT]["role"] == "chat" and rows[OTHER_CHAT]["loaded"] is False
-    assert {row["role"] for row in listing["slots"]} == {"chat", "embedding", "rerank"}
+    assert {row["role"] for row in listing["slots"]} == {
+        "chat",
+        "embedding",
+        "rerank",
+        "audio",
+        "image",
+    }
 
     assert client.get("/health").json()["slots"] == {"chat": CHAT, "embedding": EMBED}
     status = client.get("/v1/system/status").json()
-    assert {row["role"] for row in status["models"]["slots"]} == {"chat", "embedding", "rerank"}
+    assert {row["role"] for row in status["models"]["slots"]} == {
+        "chat",
+        "embedding",
+        "rerank",
+        "audio",
+        "image",
+    }
     entry = next(item for item in status["models"]["available"] if item["id"] == EMBED)
     assert entry["role"] == "embedding"
     split = client.get("/v1/models/status").json()["models"]["slots"]
-    assert [row["role"] for row in split] == ["chat", "embedding", "rerank"]
+    assert [row["role"] for row in split] == [
+        "chat",
+        "embedding",
+        "rerank",
+        "audio",
+        "image",
+    ]
 
 
 def test_embedding_identity_changes_on_reload_and_refuses_stale_requests(client):

@@ -453,7 +453,9 @@ class ModelRegisterRequest(BaseModel):
     def validate_token_budget(self):
         if uses_output_budget(self.backend):
             if self.max_output_tokens != 0:
-                raise ValueError("Embedding and reranker models must use max_output_tokens=0.")
+                raise ValueError(
+                    "Models without a text-output budget must use max_output_tokens=0."
+                )
         elif self.max_output_tokens < 1 or self.max_output_tokens >= self.max_context_len:
             raise ValueError(
                 "Generation models require max_output_tokens between 1 and max_context_len - 1."

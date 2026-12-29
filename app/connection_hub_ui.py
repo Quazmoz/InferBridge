@@ -265,6 +265,35 @@ Bananas are yellow.</textarea>
       <div class="ch-message" id="ch-audio-message" role="status" aria-live="polite"></div>
     </section>
 
+    <section class="ch-section" aria-labelledby="ch-image-heading">
+      <h4 id="ch-image-heading">Image-generation playground</h4>
+      <p class="ch-hint" id="ch-image-hint">Load an image-generation model from the Model Library to generate PNGs.</p>
+      <div class="ch-rerank-form">
+        <label class="ch-field-label" for="ch-image-prompt">Prompt</label>
+        <textarea class="ch-select" id="ch-image-prompt" rows="3" maxlength="4000">A small red fox sitting in a snowy forest</textarea>
+        <label class="ch-field-label" for="ch-image-negative-prompt">Negative prompt (optional)</label>
+        <input class="ch-select" id="ch-image-negative-prompt" type="text" maxlength="1000">
+        <label class="ch-field-label" for="ch-image-width">Width</label>
+        <select class="ch-select" id="ch-image-width">
+          <option value="512">512</option><option value="768">768</option><option value="1024">1024</option>
+        </select>
+        <label class="ch-field-label" for="ch-image-height">Height</label>
+        <select class="ch-select" id="ch-image-height">
+          <option value="512">512</option><option value="768">768</option><option value="1024">1024</option>
+        </select>
+        <label class="ch-field-label" for="ch-image-steps">Inference steps (1–50)</label>
+        <input class="ch-select" id="ch-image-steps" type="number" min="1" max="50" value="20">
+        <label class="ch-field-label" for="ch-image-count">Images</label>
+        <select class="ch-select" id="ch-image-count"><option value="1">1</option><option value="2">2</option></select>
+        <label class="ch-field-label" for="ch-image-seed">Seed (optional)</label>
+        <input class="ch-select" id="ch-image-seed" type="number" min="0" max="4294967295">
+        <button type="button" class="ch-btn" id="ch-image-run" disabled>Generate image</button>
+      </div>
+      <div id="ch-image-results" aria-label="Generated PNG images"
+           style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px"></div>
+      <div class="ch-message" id="ch-image-message" role="status" aria-live="polite"></div>
+    </section>
+
     <section class="ch-section" aria-labelledby="ch-rerank-heading">
       <h4 id="ch-rerank-heading">Rerank for RAG</h4>
       <p class="ch-hint" id="ch-rerank-hint">POST /v1/rerank (Cohere/Jina compatible) scores documents against a query with the loaded reranker. Use it as the external reranker in Open WebUI, LlamaIndex or Dify.</p>
@@ -378,6 +407,8 @@ function curlSnippet() {
 let embeddingController = null;
 let audioController = null;
 let audioModel = '';
+let imageGenerationController = null;
+let imageGenerationModel = '';
 function resetEmbedding() {
     embeddingController?.abort();
     embeddingController = null;
@@ -397,6 +428,21 @@ function resetAudio() {
     $('#ch-audio-file').disabled = false;
     $('#ch-audio-language').disabled = false;
     $('#ch-audio-format').disabled = false;
+}
+function resetImageGeneration() {
+    imageGenerationController?.abort();
+    imageGenerationController = null;
+    imageGenerationModel = '';
+    $('#ch-image-results').replaceChildren();
+    $('#ch-image-message').textContent = '';
+    $('#ch-image-run').disabled = true;
+    $('#ch-image-prompt').disabled = false;
+    $('#ch-image-negative-prompt').disabled = false;
+    $('#ch-image-width').disabled = false;
+    $('#ch-image-height').disabled = false;
+    $('#ch-image-steps').disabled = false;
+    $('#ch-image-count').disabled = false;
+    $('#ch-image-seed').disabled = false;
 }
 async function embeddingJson(response) {
     if (!response.ok) throw new Error('Embedding API request failed (HTTP ' + response.status + ').');
@@ -537,16 +583,17 @@ async function runEmbedding() {
         }
     }
 }
-async function getAudioSlot(signal) {
+async function getResidentSlot(role, signal) {
     const response = await fetch('/v1/models/slots', {headers: uiHeaders(false, true), signal,
         cache: 'no-store', redirect: 'error'});
     let body = null;
     try { body = await response.json(); } catch {}
     if (!response.ok) throw new Error(apiError(body, response.status));
-    return (Array.isArray(body?.slots) ? body.slots : []).find(row => row?.role === 'audio'
+    return (Array.isArray(body?.slots) ? body.slots : []).find(row => row?.role === role
         && row.status === 'loaded' && typeof row.model === 'string'
         && row.model.length > 0 && row.model.length <= 512);
 }
+async function getAudioSlot(signal) { return getResidentSlot('audio', signal); }
 async function loadAudioSlot(controller) {
     try {
         const slot = await getAudioSlot(controller.signal);
@@ -562,6 +609,23 @@ async function loadAudioSlot(controller) {
         $('#ch-audio-hint').textContent = error instanceof Error
             ? error.message : 'The speech-to-text slot could not be checked.';
         $('#ch-audio-run').disabled = true;
+    }
+}
+async function loadImageGenerationSlot(controller) {
+    try {
+        const slot = await getResidentSlot('image', controller.signal);
+        if (controller !== activeController || controller.signal.aborted) return;
+        imageGenerationModel = slot?.model || '';
+        $('#ch-image-hint').textContent = imageGenerationModel
+            ? `Generate PNGs with ${imageGenerationModel}.`
+            : 'No image-generation model is loaded. Load one from the Model Library.';
+        $('#ch-image-run').disabled = !imageGenerationModel || modal.classList.contains('hidden');
+    } catch (error) {
+        if (controller !== activeController || controller.signal.aborted) return;
+        imageGenerationModel = '';
+        $('#ch-image-hint').textContent = error instanceof Error
+            ? error.message : 'The image-generation slot could not be checked.';
+        $('#ch-image-run').disabled = true;
     }
 }
 async function runAudio() {
@@ -649,6 +713,101 @@ async function runAudio() {
             $('#ch-audio-file').disabled = false;
             $('#ch-audio-language').disabled = false;
             $('#ch-audio-format').disabled = false;
+        }
+    }
+}
+async function runImageGeneration() {
+    if (imageGenerationController || !metadata || modal.classList.contains('hidden')) return;
+    const prompt = String($('#ch-image-prompt').value || '').trim();
+    const status = $('#ch-image-message');
+    const results = $('#ch-image-results');
+    results.replaceChildren();
+    status.classList.remove('error');
+    if (!prompt) {
+        status.textContent = 'Enter a prompt before generating an image.';
+        status.classList.add('error');
+        return;
+    }
+    const controller = new AbortController();
+    imageGenerationController = controller;
+    const timeout = setTimeout(() => controller.abort(), 600000);
+    const key = browserApiKey();
+    const instance = metadata.hub_instance_id;
+    for (const id of ['ch-image-run', 'ch-image-prompt', 'ch-image-negative-prompt',
+        'ch-image-width', 'ch-image-height', 'ch-image-steps', 'ch-image-count', 'ch-image-seed']) {
+        $(`#${id}`).disabled = true;
+    }
+    status.textContent = 'Checking the resident image-generation model...';
+    try {
+        await verifyHubInstance(instance, controller.signal);
+        const slot = await getResidentSlot('image', controller.signal);
+        if (!slot) throw new Error('No image-generation model is loaded. Load one from the Model Library.');
+        if (imageGenerationController !== controller) return;
+        if (browserApiKey() !== key) throw new Error('API key changed. Run a new generation.');
+        status.textContent = 'Generating PNG images locally...';
+        const payload = {
+            model: slot.model,
+            prompt,
+            negative_prompt: String($('#ch-image-negative-prompt').value || '').trim() || null,
+            width: Number($('#ch-image-width').value),
+            height: Number($('#ch-image-height').value),
+            num_inference_steps: Number($('#ch-image-steps').value),
+            n: Number($('#ch-image-count').value),
+        };
+        const seed = String($('#ch-image-seed').value || '').trim();
+        if (seed) payload.seed = Number(seed);
+        const response = await fetch('/v1/images/generations', {
+            method: 'POST', headers: uiHeaders(true, true), signal: controller.signal,
+            redirect: 'error', cache: 'no-store', body: JSON.stringify(payload),
+        });
+        if (!response.ok) {
+            let body = null;
+            try { body = await response.json(); } catch {}
+            throw new Error(apiError(body, response.status));
+        }
+        const result = await response.json();
+        if (!Array.isArray(result?.data) || result.data.length !== payload.n) {
+            throw new Error('Invalid image-generation response.');
+        }
+        const fragment = document.createDocumentFragment();
+        let encodedBytes = 0;
+        for (const item of result.data) {
+            const encoded = item?.b64_json;
+            if (typeof encoded !== 'string' || !encoded.startsWith('iVBORw0KGgo')
+                || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
+                || (encodedBytes += encoded.length) > 22369624) {
+                throw new Error('Invalid or oversized PNG in image-generation response.');
+            }
+            const image = document.createElement('img');
+            image.alt = `Generated image ${fragment.childElementCount + 1}`;
+            image.loading = 'lazy';
+            image.style.cssText = 'max-width:100%;height:auto;border-radius:8px';
+            image.src = `data:image/png;base64,${encoded}`;
+            fragment.appendChild(image);
+        }
+        results.replaceChildren(fragment);
+        const current = await getResidentSlot('image', controller.signal);
+        await verifyHubInstance(instance, controller.signal);
+        if (imageGenerationController !== controller) return;
+        if (browserApiKey() !== key) throw new Error('API key changed. Run a new generation.');
+        if (current?.model !== slot.model || current.device !== slot.device)
+            throw new Error('The image-generation slot changed. Run a new generation.');
+        status.textContent = `Generated with ${slot.model}.`;
+    } catch (error) {
+        if (imageGenerationController !== controller) return;
+        status.textContent = controller.signal.aborted
+            ? 'Image generation timed out; completion may be unknown.'
+            : error instanceof Error ? error.message : 'Image generation failed.';
+        status.classList.add('error');
+    } finally {
+        clearTimeout(timeout);
+        if (imageGenerationController === controller) {
+            imageGenerationController = null;
+            $('#ch-image-run').disabled = !imageGenerationModel || modal.classList.contains('hidden');
+            for (const id of ['ch-image-prompt', 'ch-image-negative-prompt',
+                'ch-image-width', 'ch-image-height', 'ch-image-steps', 'ch-image-count', 'ch-image-seed']) {
+                $(`#${id}`).disabled = false;
+            }
         }
     }
 }
@@ -815,6 +974,7 @@ function renderMetadata() {
 async function loadMetadata(preserveMessage = false) {
     resetEmbedding();
     resetAudio();
+    resetImageGeneration();
     activeController?.abort();
     const controller = new AbortController();
     activeController = controller;
@@ -827,6 +987,7 @@ async function loadMetadata(preserveMessage = false) {
         renderMetadata();
         $('#ch-embedding-run').disabled = !metadata || modal.classList.contains('hidden');
         void loadAudioSlot(controller);
+        void loadImageGenerationSlot(controller);
         void loadRerankSlot();
     } catch (error) {
         if (controller !== activeController || controller.signal.aborted || error?.name === 'AbortError') return;
@@ -866,6 +1027,7 @@ async function openHub(source) {
 function closeHub() {
     resetEmbedding();
     resetAudio();
+    resetImageGeneration();
     modal.classList.add('hidden'); modal.setAttribute('aria-hidden','true');
     activeController?.abort();
     document.getElementById('app')?.removeAttribute('inert');
@@ -887,6 +1049,7 @@ modal.addEventListener('click', event => { const button = event.target.closest('
 $('#ch-rerank-run').addEventListener('click', () => { void runRerank(); });
 $('#ch-embedding-run').addEventListener('click', () => { void runEmbedding(); });
 $('#ch-audio-run').addEventListener('click', () => { void runAudio(); });
+$('#ch-image-run').addEventListener('click', () => { void runImageGeneration(); });
 $('#ch-audio-file').addEventListener('change', () => {
     $('#ch-audio-result').textContent = '';
     $('#ch-audio-message').textContent = '';

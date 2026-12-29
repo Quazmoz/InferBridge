@@ -26,6 +26,7 @@ def test_hf_search_renders_external_metadata_without_html_injection() -> None:
     assert "selectButton.setAttribute('aria-label', `Select ${modelId}`)" in script
     assert "allowedBackend(item?.backend)" in script
     assert "value === 'openvino-embeddings'" in script
+    assert "openvino-image-generation" in script
 
 
 def test_hf_search_coalesces_requests_and_reports_accessible_state() -> None:

@@ -50,7 +50,7 @@ internal static class BackendContractTests
                 new { instance_nonce = Nonce, port = Port })),
             "/health/live" => Json("""{"status":"ok"}"""),
             "/v1/models" => Json(
-                """{"data":[{"id":"model-a","name":"Model A","status":"ready_to_load","role":"chat"},{"id":"model-b","name":"Model B","status":"not_downloaded","role":"rerank"},{"id":"gated","name":"Gated","status":"not_downloaded","role":"bogus"}],"slots":[{"role":"chat","model":"model-z","name":"Model Z","device":"GPU.0","status":"loaded","can_unload":true,"memory_estimate_gib":2.5},{"role":"embedding","model":null,"status":"empty","can_unload":true},{"role":"rerank","model":"rank","device":"../../x","status":"loaded","can_unload":false,"memory_estimate_gib":-1},{"role":"audio","model":null,"status":"empty","can_unload":false},{"role":"chat","model":"dup","status":"loaded"},{"role":"vision","model":"v"}]}"""),
+                """{"data":[{"id":"model-a","name":"Model A","status":"ready_to_load","role":"chat"},{"id":"model-b","name":"Model B","status":"not_downloaded","role":"rerank"},{"id":"gated","name":"Gated","status":"not_downloaded","role":"bogus"}],"slots":[{"role":"chat","model":"model-z","name":"Model Z","device":"GPU.0","status":"loaded","can_unload":true,"memory_estimate_gib":2.5},{"role":"embedding","model":null,"status":"empty","can_unload":true},{"role":"rerank","model":"rank","device":"../../x","status":"loaded","can_unload":false,"memory_estimate_gib":-1},{"role":"audio","model":null,"status":"empty","can_unload":false},{"role":"image","model":null,"status":"empty","can_unload":false},{"role":"chat","model":"dup","status":"loaded"},{"role":"vision","model":"v"}]}"""),
             "/v1/system/status" => Json("""{"memory":{"available_gb":8,"total_gb":16},"disk":{"free_gb":23,"models_gb":4,"models_dir":"C:\\private\\local-path"},"device":{"default":"GPU","loaded":{"model-a":"GPU.0"}},"models":{"available":[{"id":"model-a","name":"Model A","status":"loaded","is_loaded":true,"is_downloaded":true},{"id":"model-b","status":"not_downloaded","is_downloaded":false}]},"events":[{"message":"private prompt: hf_secret"}]}"""),
             "/v1/desktop/operations/status" => Json("""{"application_version":"1.0.0","installation_mode":"installed","server_status":"ready","server_port":18765,"controller_available":true,"mock":true,"start_with_windows":false,"benchmark_running":false,"benchmark":{"results":[{"model_id":"model-a","device":"GPU.0"}]},"last_diagnostics_export":"previous-diagnostics.zip","active_model":{"id":"model-a","actual_device":"GPU.0"}}"""),
             "/v1/desktop/operations/diagnostics/export" => Json("""{"status":"created","filename":"inferbridge-diagnostics.zip","collection_errors":["Optional sensor unavailable"]}"""),
@@ -98,7 +98,7 @@ internal static class BackendContractTests
             Check(snapshot.Models[0].IsChatModel && snapshot.Models[1].Role == "rerank"
                 && snapshot.Models[1].RoleLabel == "Reranker" && snapshot.Models[2].Role == "chat",
                 "model roles must be allowlist-parsed, unknown roles fall back to chat");
-            Check(snapshot.Slots.Select(slot => slot.Role).SequenceEqual(["chat", "embedding", "rerank", "audio"]),
+            Check(snapshot.Slots.Select(slot => slot.Role).SequenceEqual(["chat", "embedding", "rerank", "audio", "image"]),
                 "slots must keep one row per known role and drop duplicates/unknown roles");
             Check(snapshot.Slots[0].Resident && snapshot.Slots[0].CanUnload && snapshot.Slots[0].Device == "GPU.0"
                 && snapshot.Slots[0].Summary == "Chat: Model Z · GPU.0 · ≈2.5 GB",
@@ -112,6 +112,9 @@ internal static class BackendContractTests
             Check(snapshot.Slots[3].Summary == "Speech-to-text: none"
                 && ModelSlot.NormalizeRole("audio") == "audio",
                 "the speech-to-text slot must be recognized and labeled");
+            Check(snapshot.Slots[4].Summary == "Image generation: none"
+                && ModelSlot.NormalizeRole("image") == "image",
+                "the image-generation slot must be recognized and labeled");
         }
         using (var placed = System.Text.Json.JsonDocument.Parse(
             """{"slots":[{"role":"chat","model":"m","name":"M","device":"AUTO:GPU,CPU","status":"loaded","execution_devices":["GPU.0","<b>"]},{"role":"embedding","model":"e","name":"E","device":"CPU","status":"loaded","execution_devices":["CPU"]}]}"""))

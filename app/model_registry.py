@@ -180,7 +180,7 @@ def _coerce_entry(model_id: str, raw: dict) -> ModelConfig:
     )
     if uses_output_budget(backend):
         if max_output_tokens != 0:
-            raise ValueError("embedding and reranker models must use max_output_tokens=0")
+            raise ValueError("Models without a text-output budget must use max_output_tokens=0.")
     elif max_output_tokens < 1 or max_output_tokens >= max_context_len:
         raise ValueError(
             "generation models require max_output_tokens between 1 and max_context_len - 1"

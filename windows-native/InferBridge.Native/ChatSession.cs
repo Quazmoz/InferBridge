@@ -127,7 +127,7 @@ internal static class ModelLifecycle
 {
     /// <summary>
     /// The loaded model <paramref name="targetId"/> replaces: only one model per slot role
-    /// (chat, embedding, rerank) stays resident, so models in other slots are never peers.
+    /// stays resident, so models in other slots are never peers.
     /// </summary>
     public static IReadOnlyList<ModelInfo> LoadedPeers(IEnumerable<ModelInfo> models, string targetId)
     {

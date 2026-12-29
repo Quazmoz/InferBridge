@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import base64
+import io
 import json
 import time
 
 import pytest
+from PIL import Image
 from playwright.sync_api import Page, expect
 
 MODEL_ID = "tinyllama-1.1b-chat-fp16"
@@ -404,3 +407,70 @@ def test_audio_playground_uploads_wav_and_renders_transcription(
     assert 'name="model"' in body and "whisper" in body
     assert 'name="language"' in body and "en" in body
     assert 'name="response_format"' in body and "text" in body
+
+
+def test_image_playground_posts_generation_request_and_renders_png(
+    page: Page, inferbridge_url: str
+) -> None:
+    page.add_init_script("localStorage.setItem('inferbridge.onboarding.auto-opened.v1', '1')")
+    original = page.request.get(
+        f"{inferbridge_url}/internal/connection-hub", headers={"X-OV-LLM-UI": "1"}
+    )
+    assert original.ok, original.text()
+    metadata = original.json()
+    output = io.BytesIO()
+    Image.new("RGB", (4, 4), color=(200, 30, 30)).save(output, format="PNG")
+    encoded = base64.b64encode(output.getvalue()).decode("ascii")
+    requests = []
+
+    def hub(route):
+        route.fulfill(json=metadata)
+
+    def generate(route):
+        requests.append(route.request.post_data_json)
+        route.fulfill(json={"created": 1, "data": [{"b64_json": encoded}]})
+
+    page.route("**/internal/connection-hub", hub)
+    page.route(
+        "**/v1/models/slots",
+        lambda route: route.fulfill(
+            json={
+                "slots": [
+                    {
+                        "role": "image",
+                        "model": "stable-diffusion",
+                        "status": "loaded",
+                        "device": "GPU",
+                    }
+                ]
+            }
+        ),
+    )
+    page.route("**/v1/images/generations", generate)
+    page.goto(inferbridge_url, wait_until="networkidle")
+    page.get_by_label("Toggle settings").click()
+    page.locator("#connection-hub-open").click()
+    page.locator("#ch-image-prompt").fill("A red fox")
+    page.locator("#ch-image-width").select_option("768")
+    page.locator("#ch-image-count").select_option("1")
+    expect(page.locator("#ch-image-run")).to_be_enabled()
+    page.locator("#ch-image-run").click()
+
+    expect(page.locator("#ch-image-message")).to_have_text("Generated with stable-diffusion.")
+    expect(page.locator("#ch-image-results img")).to_have_count(1)
+    assert (
+        page.locator("#ch-image-results img")
+        .get_attribute("src")
+        .startswith("data:image/png;base64,")
+    )
+    assert requests == [
+        {
+            "model": "stable-diffusion",
+            "prompt": "A red fox",
+            "negative_prompt": None,
+            "width": 768,
+            "height": 512,
+            "num_inference_steps": 20,
+            "n": 1,
+        }
+    ]

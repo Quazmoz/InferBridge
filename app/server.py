@@ -44,6 +44,7 @@ from app import (
     device_modes,
     device_replicas,
     errors,
+    image_api,
     model_manager,
     model_slots,
     multimodal,
@@ -1158,10 +1159,13 @@ def create_app(settings: Settings) -> FastAPI:
             # Cross-encoder rerankers are published as text-classification models.
             is_rerank = pipeline_tag == "text-classification" and "rerank" in safe_id
             is_vision = task == "image-text-to-text" or pipeline_tag == "image-text-to-text"
+            is_image_generation = task == "text-to-image" or pipeline_tag == "text-to-image"
             if is_rerank:
                 backend = "openvino-rerank"
             elif is_embedding:
                 backend = "openvino-embeddings"
+            elif is_image_generation:
+                backend = "openvino-image-generation"
             elif is_vision:
                 backend = "openvino-vlm"
             else:
@@ -1828,6 +1832,14 @@ def create_app(settings: Settings) -> FastAPI:
     )
 
     audio_api.install_audio_api(
+        app,
+        manager=manager,
+        dependencies=routed,
+        resolve_engine=lambda model_id: _resolve_or_400(manager, model_id),
+        record_key_metrics=record_key_metrics,
+    )
+
+    image_api.install_image_api(
         app,
         manager=manager,
         dependencies=routed,

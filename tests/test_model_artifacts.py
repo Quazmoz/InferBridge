@@ -18,6 +18,38 @@ def _write_ready_model(tmp_path, marker: str = "openvino_model.xml"):
     return model_dir
 
 
+def _write_ready_image_pipeline(tmp_path):
+    model_dir = tmp_path / "image"
+    model_dir.mkdir()
+    (model_dir / "model_index.json").write_text(
+        json.dumps(
+            {
+                "_class_name": "OVStableDiffusionPipeline",
+                "text_encoder": ["transformers", "CLIPTextModel"],
+                "unet": ["diffusers", "UNet2DConditionModel"],
+                "vae_decoder": ["diffusers", "AutoencoderKL"],
+                "tokenizer": ["transformers", "CLIPTokenizer"],
+                "scheduler": ["diffusers", "DDIMScheduler"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    for component in ("text_encoder", "unet", "vae_decoder"):
+        component_dir = model_dir / component
+        component_dir.mkdir()
+        (component_dir / "openvino_model.xml").write_text(_VALID_IR_XML, encoding="utf-8")
+        (component_dir / "openvino_model.bin").write_bytes(b"weights")
+        (component_dir / "config.json").write_text("{}", encoding="utf-8")
+    for component, config in (
+        ("tokenizer", "tokenizer_config.json"),
+        ("scheduler", "scheduler_config.json"),
+    ):
+        component_dir = model_dir / component
+        component_dir.mkdir()
+        (component_dir / config).write_text("{}", encoding="utf-8")
+    return model_dir
+
+
 def test_missing_model_directory_is_not_ready(tmp_path):
     result = validate_openvino_model_dir(tmp_path / "missing")
 
@@ -133,3 +165,23 @@ def test_whisper_artifact_missing_decoder_is_not_ready(tmp_path):
 
     assert result.ready is False
     assert "openvino_decoder_model.xml" in result.reason
+
+
+def test_text_to_image_pipeline_artifact_is_ready(tmp_path):
+    model_dir = _write_ready_image_pipeline(tmp_path)
+
+    result = validate_openvino_model_dir(model_dir, thorough=True)
+
+    assert result.ready is True
+    assert result.ir_xml == model_dir / "unet" / "openvino_model.xml"
+    assert model_registry.is_openvino_model_dir(model_dir) is True
+
+
+def test_text_to_image_pipeline_requires_all_components(tmp_path):
+    model_dir = _write_ready_image_pipeline(tmp_path)
+    (model_dir / "vae_decoder" / "openvino_model.bin").unlink()
+
+    result = validate_openvino_model_dir(model_dir)
+
+    assert result.ready is False
+    assert "vae_decoder" in result.reason

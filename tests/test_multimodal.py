@@ -380,6 +380,13 @@ def test_model_registration_token_budget_is_cross_field_validated(request_type):
     with pytest.raises(ValidationError, match="max_output_tokens=0"):
         request_type(**embedding)
 
+    image_generation = {
+        **base,
+        "backend": "openvino-image-generation",
+        "max_output_tokens": 0,
+    }
+    assert request_type(**image_generation).max_output_tokens == 0
+
 
 def test_preflight_enforces_limits_for_already_normalized_content():
     payload = multimodal.decode_data_url(image_data_url())

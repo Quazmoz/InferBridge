@@ -33,7 +33,9 @@ def test_browser_extension_supports_safe_attachment_lifecycle():
     assert "event.preventDefault()" in VISION_EXTENSION_JS
     assert "image_url" in VISION_EXTENSION_JS
     assert "openvino-vlm" in VISION_EXTENSION_JS
+    assert "openvino-image-generation" in VISION_EXTENSION_JS
     assert "image-text-to-text" in VISION_EXTENSION_JS
+    assert "text-to-image" in VISION_EXTENSION_JS
     assert "supports_vision" in VISION_EXTENSION_JS
     assert "MAX_TOTAL_BYTES" in VISION_EXTENSION_JS
     assert "MAX_TOTAL_PIXELS" in VISION_EXTENSION_JS

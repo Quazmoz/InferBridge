@@ -52,6 +52,7 @@ HF_SEARCH_EXTENSION_JS = r"""
 
     function allowedBackend(value) {
         return value === 'openvino-embeddings' || value === 'openvino-rerank'
+            || value === 'openvino-image-generation'
             ? value
             : 'openvino-genai';
     }
@@ -73,7 +74,8 @@ HF_SEARCH_EXTENSION_JS = r"""
         const normalizedId = modelId.toLowerCase();
         if (normalizedId.includes('llama-3.2') || normalizedId.includes('qwen2.5')) {
             contextInput.value = '4096';
-        } else if (normalizedId.includes('bge') || normalizedId.includes('embedding')) {
+        } else if (backendSelect.value === 'openvino-image-generation'
+            || normalizedId.includes('bge') || normalizedId.includes('embedding')) {
             contextInput.value = '512';
         } else {
             contextInput.value = '2048';

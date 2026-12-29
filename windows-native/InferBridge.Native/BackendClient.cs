@@ -10,7 +10,7 @@ internal enum ModelAction { Load, SwitchDevice, Unload, Download }
 
 internal sealed record ModelInfo(string Id, string Name, string Status)
 {
-    /// <summary>Resident slot role from the engine: chat, embedding, rerank or audio.</summary>
+    /// <summary>Resident slot role from the engine.</summary>
     public string Role { get; init; } = "chat";
     public bool IsChatModel => Role == "chat";
     public string RoleLabel => ModelSlot.Label(Role);
@@ -244,7 +244,7 @@ internal sealed record DoctorReport(
 internal sealed record ModelSlot(string Role, string? ModelId, string? Name, string? Device,
     string Status, bool CanUnload, double? MemoryEstimateGib)
 {
-    public static readonly string[] Roles = { "chat", "embedding", "rerank", "audio" };
+    public static readonly string[] Roles = { "chat", "embedding", "rerank", "audio", "image" };
 
     /// <summary>Where OpenVINO placed a combined device ("GPU" for AUTO), when reported.</summary>
     public string? ExecutionDevice { get; init; }
@@ -255,11 +255,12 @@ internal sealed record ModelSlot(string Role, string? ModelId, string? Name, str
         "embedding" => "Embeddings",
         "rerank" => "Reranker",
         "audio" => "Speech-to-text",
+        "image" => "Image generation",
         _ => "Chat",
     };
 
     public static string NormalizeRole(string? role) =>
-        role is "embedding" or "rerank" or "audio" ? role : "chat";
+        role is "embedding" or "rerank" or "audio" or "image" ? role : "chat";
 
     public bool Resident => ModelId is not null;
 

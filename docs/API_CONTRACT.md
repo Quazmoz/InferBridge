@@ -240,9 +240,21 @@ curl -F "file=@speech.wav" -F "model=whisper-model-id" \
   -F "response_format=json" http://127.0.0.1:8000/v1/audio/transcriptions
 ```
 
+### `POST /v1/images/generations`
+
+Generate PNG images with a resident `openvino-image-generation` model. The JSON request requires `model` (exact model ID) and a non-blank `prompt` (up to 4,000 characters). Optional fields are `negative_prompt` (up to 1,000 characters), `width` and `height` (256–1,024 pixels, multiples of 64; default 512), `n` (1–2; default 1), `num_inference_steps` (1–50; default 20), `guidance_scale` (0–20; default 7.5), and `seed` (unsigned 32-bit integer).
+
+The response is `{"created": <unix timestamp>, "data": [{"b64_json": "<base64 PNG>"}]}`. Total encoded image output is bounded to 16 MiB before base64 encoding. Other model roles are rejected.
+
+```shell
+curl -H "Content-Type: application/json" \
+  -d '{"model":"image-model-id","prompt":"A red fox in a snowy forest","width":512,"height":512}' \
+  http://127.0.0.1:8000/v1/images/generations
+```
+
 ### Shared PCs (multi-node extension)
 
-Chat, Responses, embeddings, rerank and audio requests that name a model can be served by a paired InferBridge PC. The hub compares expected finish times using local replica throughput, peer generation or request throughput, in-flight work and polling round-trip time. A conservative cold-start estimate is used and stale measurements decay toward it; embedding, rerank and audio speeds are tracked separately from generation. Every response carries `X-InferBridge-Node` naming the PC that ran it. `GET /v1/models` adds `peers` to models loaded on paired PCs. It also lists models loaded only on a paired PC, with `owned_by: "peer:<name>"`. Code-based pairing returns a self-signed certificate and SHA-256 fingerprint; subsequent peer traffic uses HTTPS on the worker's port plus one and pins that certificate. mDNS never establishes a trust pin. Ambiguous failures after dispatch return `502` instead of risking duplicate execution. Pairing, discovery and the `/v1/cluster/*` routes are described in [Shared PCs](MULTI_NODE.md).
+Chat, Responses, embeddings, rerank, audio and image-generation requests that name a model can be served by a paired InferBridge PC. The hub compares expected finish times using local replica throughput, peer generation or request throughput, in-flight work and polling round-trip time. A conservative cold-start estimate is used and stale measurements decay toward it; embedding, rerank, audio and image-generation speeds are tracked separately from text generation. Every response carries `X-InferBridge-Node` naming the PC that ran it. `GET /v1/models` adds `peers` to models loaded on paired PCs. It also lists models loaded only on a paired PC, with `owned_by: "peer:<name>"`. Code-based pairing returns a self-signed certificate and SHA-256 fingerprint; subsequent peer traffic uses HTTPS on the worker's port plus one and pins that certificate. mDNS never establishes a trust pin. Ambiguous failures after dispatch return `502` instead of risking duplicate execution. Pairing, discovery and the `/v1/cluster/*` routes are described in [Shared PCs](MULTI_NODE.md).
 
 ## Local management routes
 

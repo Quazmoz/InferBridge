@@ -18,7 +18,7 @@ from app import cluster, device_replicas
 from app.config import BASE_DIR, Settings
 from app.model_registry import ModelConfig
 from app.server import create_app
-from runtime.openvino_engine import MockWhisperEngine
+from runtime.openvino_engine import MockImageGenerationEngine, MockWhisperEngine
 
 CHAT = "tinyllama-1.1b-chat-fp16"
 PEER_KEY = "peer-admin-key"
@@ -246,6 +246,39 @@ def test_audio_transcription_multipart_is_forwarded_to_peer(nodes):
     assert response.status_code == 200, response.text
     assert response.headers[cluster.NODE_HEADER] == paired["name"]
     assert response.json()["text"] == "Mock transcription for 1.0 seconds of audio."
+
+
+def test_image_generation_is_forwarded_to_peer(nodes):
+    hub, peer, _ = nodes
+    model_id = "image-test"
+    for client, loaded in ((hub, False), (peer, True)):
+        manager = client.app.state.manager
+        manager.catalog[model_id] = ModelConfig(
+            id=model_id,
+            name="Image test",
+            description="",
+            backend="openvino-image-generation",
+            model_path="",
+            source_model="",
+            weight_format="fp16",
+            recommended_device="CPU",
+            max_context_len=512,
+            max_output_tokens=0,
+        )
+        if loaded:
+            manager.engines[model_id] = MockImageGenerationEngine(model_id)
+            manager.devices[model_id] = "MOCK"
+
+    paired = _pair(hub, peer)
+    response = hub.post(
+        "/v1/images/generations",
+        json={"model": model_id, "prompt": "A blue square"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.headers[cluster.NODE_HEADER] == paired["name"]
+    assert response.json()["data"][0]["b64_json"]
+    assert hub.app.state.cluster.peers[paired["id"]].speeds["image"] > 0
 
 
 def test_unreachable_peer_falls_back_to_local_and_loop_guard_holds(nodes):

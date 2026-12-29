@@ -1158,6 +1158,27 @@ def test_hf_vision_search_returns_vlm_backend(client):
     assert response.json()[0]["backend"] == "openvino-vlm"
 
 
+def test_hf_image_search_returns_image_generation_backend(client):
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    mock_resp = MagicMock()
+    mock_resp.json.return_value = [
+        {
+            "id": "org/image-model",
+            "downloads": 12,
+            "likes": 3,
+            "pipeline_tag": "text-to-image",
+            "tags": [],
+        },
+    ]
+    with patch("httpx.AsyncClient.get", new_callable=AsyncMock) as mock_get:
+        mock_get.return_value = mock_resp
+        response = client.get("/v1/models/search-hf?query=image&task=text-to-image")
+
+    assert response.status_code == 200, response.text
+    assert response.json()[0]["backend"] == "openvino-image-generation"
+
+
 def test_hf_search_sanitizes_browser_rendered_metadata(client):
     from unittest.mock import AsyncMock, MagicMock, patch
 
