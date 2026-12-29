@@ -242,6 +242,7 @@ This describes the current source tree, not a promise that every feature exists 
 | System Doctor and storage | Runtime/device discovery, hardware advice, operations monitoring, diagnostics, model/cache inventory and confirmed cleanup. |
 | Local API | Live endpoint and loaded-model discovery, self-test, client setup guides and supported native one-click integrations. |
 | Desktop operation | Windows tray, native WinUI, browser UI, health probes, authenticated LAN settings and controlled shutdown. |
+| Shared PCs | Pair other InferBridge PCs on your LAN and send requests to whichever PC has the model loaded ([details](docs/MULTI_NODE.md)). |
 
 <a name="visual-preview"></a>
 <a name="video-walkthrough"></a>
@@ -358,6 +359,7 @@ Compatibility depends on the selected model, API features, context budget, clien
 | POST | `/v1/rerank` | Local reranking (Cohere/Jina-style extension) |
 | GET | `/v1/models/slots` | Resident models and memory preflight |
 | GET / POST | `/v1/models/replicas` | Chat-model copies on other devices for concurrent requests |
+| GET / POST | `/v1/cluster/*` | Shared PCs: pairing, discovery and remote models (local UI) |
 | POST | `/v1/chat/context-budget` | Prompt and output budget preflight |
 | GET / POST | `/v1/models/context` | Per-model context configuration |
 | GET | `/v1/devices`, `/v1/devices/modes` | Hardware and device-mode discovery |
@@ -438,7 +440,7 @@ See [.env.example](.env.example), [Data paths](docs/DATA_PATHS.md), [Storage man
 | --- | --- |
 | Installation and onboarding | [Quickstart](QUICKSTART.md) · [First run](docs/FIRST_RUN.md) · [Windows](docs/WINDOWS.md) · [Installer](docs/INSTALLER.md) · [Portable](docs/PORTABLE.md) · [Linux](docs/LINUX.md) · [Ubuntu](docs/UBUNTU.md) · [Fedora](docs/FEDORA.md) |
 | Models and performance | [Model library](docs/MODEL_LIBRARY.md) · [Hardware advisor](docs/HARDWARE_ADVISOR.md) · [Device support](docs/DEVICE_SUPPORT.md) · [Benchmark Lab](docs/BENCHMARK_LAB.md) · [Context budget](docs/CONTEXT_BUDGET.md) · [Context and memory](docs/CONTEXT_AND_MEMORY.md) · [Quantization](docs/QUANTIZATION.md) · [Cancellation](docs/model-cancellation.md) · [Recovery](docs/MODEL_RECOVERY.md) |
-| API and integrations | [API contract](docs/API_CONTRACT.md) · [Desktop API](docs/DESKTOP_API.md) · [Connection Hub](docs/CONNECTION_HUB.md) · [Integrations](docs/INTEGRATIONS.md) · [Open WebUI](OPENWEBUI.md) · [Agent tooling](docs/AGENT_TOOLING.md) · [Hermes](docs/HERMES.md) · [Vision](docs/VISION.md) · [Reranking](docs/RERANK.md) · [LAN access](docs/LAN_ACCESS.md) |
+| API and integrations | [API contract](docs/API_CONTRACT.md) · [Desktop API](docs/DESKTOP_API.md) · [Connection Hub](docs/CONNECTION_HUB.md) · [Integrations](docs/INTEGRATIONS.md) · [Open WebUI](OPENWEBUI.md) · [Agent tooling](docs/AGENT_TOOLING.md) · [Hermes](docs/HERMES.md) · [Vision](docs/VISION.md) · [Reranking](docs/RERANK.md) · [LAN access](docs/LAN_ACCESS.md) · [Shared PCs](docs/MULTI_NODE.md) |
 | Architecture and UX | [Desktop architecture](docs/DESKTOP_ARCHITECTURE.md) · [Browser architecture](docs/BROWSER_UI_ARCHITECTURE.md) · [Native client](windows-native/README.md) · [Native design](docs/NATIVE_UI_DESIGN.md) · [Native parity](docs/NATIVE_FEATURE_PARITY.md) · [Tray](docs/TRAY.md) |
 | Operations and troubleshooting | [Data paths](docs/DATA_PATHS.md) · [Storage manager](docs/STORAGE_MANAGER.md) · [Runtime health](docs/RUNTIME_HEALTH_CENTER.md) · [Diagnostics](docs/DIAGNOSTICS.md) · [Troubleshooting](docs/TROUBLESHOOTING_DESKTOP.md) · [Known issues](docs/KNOWN_ISSUES.md) |
 | Qualification and releases | [Compatibility matrix](docs/COMPATIBILITY_MATRIX.md) · [Windows certification](docs/WINDOWS_CERTIFICATION.md) · [Linux qualification](docs/LINUX.md#qualification) · [Packaging](docs/PACKAGING_RELEASE.md) · [Release process](docs/RELEASE_PROCESS.md) · [Store](docs/MICROSOFT_STORE.md) · [Signing](docs/CODE_SIGNING.md) · [Versioning](docs/VERSIONING.md) · [Updates](docs/UPDATE_POLICY.md) · [Rollback](docs/UPGRADE_ROLLBACK.md) · [Third-party licenses](docs/THIRD_PARTY_LICENSES.md) |

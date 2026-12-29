@@ -210,6 +210,10 @@ Request fields and limits:
 
 Response: `{"id", "object": "rerank", "model", "results": [{"index", "relevance_score", "document"?}], "usage": {"prompt_tokens", "total_tokens"}}`. Results are sorted by `relevance_score` descending (ties by original index); `index` refers to the request's `documents`. For single-logit cross-encoders the score is the sigmoid of the logit (0–1), comparable within one model and query only. Usage counts are estimates. A non-reranker model returns `400` and is equally rejected by generation and embedding routes; an unknown model returns `404`; native scoring failures return a generic `500`. Each query/document pair is truncated to the model's `max_context_len`. See [Reranking](RERANK.md).
 
+### Shared PCs (multi-node extension)
+
+Chat, Responses, embeddings and rerank requests that name a model can be served by a paired InferBridge PC. A response served by another PC carries `X-InferBridge-Node`. `GET /v1/models` adds `peers` to models loaded on paired PCs. It also lists models loaded only on a paired PC, with `owned_by: "peer:<name>"`. Pairing, discovery and the `/v1/cluster/*` routes are described in [Shared PCs](MULTI_NODE.md).
+
 ## Local management routes
 
 | Method | Route | Purpose |

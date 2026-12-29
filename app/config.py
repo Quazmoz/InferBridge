@@ -109,6 +109,8 @@ class Settings:
     models_dir: Path = _RUNTIME_PATHS.models_dir
     cache_dir: Path = _RUNTIME_PATHS.compiled_cache_dir
     benchmark_results_file: Path = _RUNTIME_PATHS.benchmarks_dir / "benchmarks.json"
+    # Paired peer PCs and issued peer tokens; written only when that state changes.
+    cluster_file: Path = _RUNTIME_PATHS.config_dir / "cluster.json"
     default_model: str | None = None
     api_key: str | None = None
     force_mock: bool = False

@@ -37,6 +37,7 @@ from starlette.background import BackgroundTask
 from app import (
     __version__,
     chat_format,
+    cluster,
     context_configuration,
     device_modes,
     device_replicas,
@@ -342,15 +343,18 @@ def create_app(settings: Settings) -> FastAPI:
     manager = model_manager.ModelManager(settings)
     benchmark_store = BenchmarkStore(settings.benchmark_results_file)
     settings.validate(manager.catalog)
+    cluster_service = cluster.ClusterService(settings, manager)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         mode = "MOCK (no OpenVINO)" if manager.force_mock else f"device={settings.device}"
         logger.info("Starting %s server — %s", DISPLAY_NAME, mode)
         await manager.startup()
+        await cluster_service.start()
         try:
             yield
         finally:
+            await cluster_service.stop()
             await manager.shutdown()
             logger.info("Server stopped; models unloaded.")
 
@@ -358,6 +362,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.state.settings = settings
     app.state.manager = manager
     app.state.benchmark_store = benchmark_store
+    app.state.cluster = cluster_service
 
     @app.exception_handler(RequestValidationError)
     async def sanitized_validation_error(_request: Request, exc: RequestValidationError):
@@ -527,12 +532,17 @@ def create_app(settings: Settings) -> FastAPI:
                 break
 
         if matched_key is None:
-            raise auth_failure(source)
+            peer_name = cluster_service.match_issued_token(token)
+            if peer_name is None:
+                raise auth_failure(source)
+            matched_key = f"peer:{peer_name}"
 
         _auth_failures.pop(source, None)
         active_key_var.set(matched_key)
 
     auth = [Depends(require_api_key)]
+    # After auth: hand the request to a paired PC when it should serve this model.
+    routed = [*auth, Depends(cluster_service.route)]
 
     @app.get("/v1/keys/stats", dependencies=auth)
     async def get_keys_stats():
@@ -617,7 +627,7 @@ def create_app(settings: Settings) -> FastAPI:
     # --- models ------------------------------------------------------------
 
     @app.get("/v1/models", dependencies=auth)
-    async def list_models():
+    async def list_models(request: Request):
         data = []
         for model_id in manager.catalog:
             entry = manager.catalog_entry(model_id)
@@ -651,6 +661,9 @@ def create_app(settings: Settings) -> FastAPI:
                     ),
                 }
             )
+        # Peers poll this route with the forwarded marker; never re-advertise their peers.
+        if not request.headers.get(cluster.FORWARDED_HEADER):
+            cluster_service.annotate_models(data)
         return {"object": "list", "data": data, "slots": manager.slot_snapshot()}
 
     # One public correlation ID for the observed resident embedding engine.
@@ -1372,7 +1385,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     # --- chat completions --------------------------------------------------
 
-    @app.post("/v1/chat/completions", dependencies=auth)
+    @app.post("/v1/chat/completions", dependencies=routed)
     async def chat_completions(request: ChatCompletionRequest):
         engine = _resolve_or_400(manager, request.model)
         if not is_generation_backend(getattr(engine, "backend", "")):
@@ -1648,7 +1661,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     # --- embeddings API ----------------------------------------------------
 
-    @app.post("/v1/embeddings", dependencies=auth, response_model=EmbeddingResponse)
+    @app.post("/v1/embeddings", dependencies=routed, response_model=EmbeddingResponse)
     async def create_embeddings(request: EmbeddingRequest):
         expected = request.inferbridge_engine_id
         if expected is not None:
@@ -1722,7 +1735,7 @@ def create_app(settings: Settings) -> FastAPI:
     responses_api.install_responses_api(
         app,
         manager=manager,
-        dependencies=auth,
+        dependencies=routed,
         resolve_engine=lambda model_id: _resolve_or_400(manager, model_id),
         validate_generation_request=_validate_generation_request,
         build_prompt_off_thread=_build_prompt_off_thread,
@@ -1736,10 +1749,12 @@ def create_app(settings: Settings) -> FastAPI:
     rerank_api.install_rerank_api(
         app,
         manager=manager,
-        dependencies=auth,
+        dependencies=routed,
         resolve_engine=lambda model_id: _resolve_or_400(manager, model_id),
         record_key_metrics=record_key_metrics,
     )
+
+    cluster.install_cluster_api(app, service=cluster_service, auth=auth)
 
     return app
 
