@@ -56,9 +56,9 @@ Pairing, revoking, scanning and remote model actions are limited to the local UI
 
 ## Discovery
 
-**Scan network** sends a small UDP broadcast to port **48653**: one to the limited broadcast address and one to each private IPv4 `/24` network. Workers with sharing on reply with their ID, name and HTTP port. Only workers listen. The hub never opens a listening socket, so Windows asks for firewall permission on workers only.
+**Scan network** uses mDNS/DNS-SD (RFC 6762/6763). The hub sends one query for `_inferbridge._tcp.local` to `224.0.0.251:5353` on each private IPv4 interface. Workers with sharing on reply with a PTR record and SRV, TXT (`id`, `name`, `v=1`) and A records, so standard tools such as `dns-sd -B _inferbridge._tcp` or `avahi-browse _inferbridge._tcp` can see them too. The hub sends its query from an ephemeral port and asks for a unicast reply, so it never binds UDP 5353. Workers share UDP 5353 with the operating system's own mDNS service (`SO_REUSEADDR`). Windows asks for firewall permission on workers only.
 
-Discovery uses the Python standard library instead of mDNS/zeroconf, so no new dependency is needed. If broadcasts are blocked (guest Wi-Fi, VLANs, a `/16` LAN), type the worker's `http://address:port` instead.
+The responder is a small standard-library implementation, so no new dependency is needed. It answers browse queries only; it does not probe or announce, and it relies on the node ID in each instance name to avoid name conflicts. mDNS stays on one network segment. If multicast is blocked (guest Wi-Fi, client isolation, VLANs), or a host firewall drops the unicast reply, type the worker's `http://address:port` instead.
 
 ## Managing worker models from the hub
 
@@ -87,4 +87,4 @@ State is stored in `cluster.json` in the configuration directory (`Settings.clus
 - **Placement is not speed-aware.** Routing chooses the worker with the fewest requests in flight. A slow worker can take a request that a busy but faster local engine would finish sooner; [device replicas](DEVICE_SUPPORT.md#device-replicas-use-cpu-gpu-and-npu-together) already showed this problem. Next step: use each worker's measured tokens per second in the expected-finish model.
 - **The native WinUI client has no Shared PCs panel yet.** Use the browser UI on the hub.
 - **No TLS and no per-route token scopes.** A peer token can call any authenticated route on the worker.
-- **Not yet tested on real hardware across two PCs**, including Windows Firewall prompts and Wi-Fi broadcast filtering. Automated tests run two in-process servers.
+- **Not yet tested on real hardware across two PCs**, including Windows Firewall prompts, sharing UDP 5353 with the Windows DNS Client or Avahi, and Wi-Fi multicast filtering. Automated tests run two in-process servers and exchange mDNS packets over loopback.

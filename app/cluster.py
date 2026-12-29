@@ -15,6 +15,7 @@ import logging
 import os
 import secrets
 import socket
+import struct
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -34,7 +35,9 @@ from app.network_exposure_safety import host_is_loopback
 
 logger = logging.getLogger(__name__)
 
-DISCOVERY_PORT = 48653
+MDNS_GROUP = "224.0.0.251"
+DISCOVERY_PORT = 5353
+SERVICE_TYPE = "_inferbridge._tcp.local"
 FORWARDED_HEADER = "X-InferBridge-Forwarded"
 NODE_HEADER = "X-InferBridge-Node"
 POLL_SECONDS = 5.0
@@ -46,7 +49,8 @@ _FALLBACK_STATUSES = frozenset({401, 403, 404, 409, 503})
 _HOP_HEADERS = frozenset(
     {"content-length", "transfer-encoding", "connection", "keep-alive", "date", "server"}
 )
-_DISCOVER_MESSAGE = {"inferbridge": "discover", "v": 1}
+_A, _PTR, _TXT, _SRV, _ANY = 1, 12, 16, 33, 255
+_MAX_PACKET = 9000
 
 
 def _sha256(value: str) -> str:
@@ -107,7 +111,83 @@ class Peer:
         }
 
 
-class _Responder(asyncio.DatagramProtocol):
+# --- minimal mDNS / DNS-SD (RFC 6762/6763), standard library only ----------------
+# ponytail: answers PTR browse queries only (SRV/TXT/A ride along as additionals); no
+# probing, announcements or known-answer suppression. Instance names embed the node ID,
+# so name conflicts are not expected. Move to python-zeroconf if full compliance is needed.
+
+
+def _dns_name(name: str) -> bytes:
+    out = b""
+    for label in name.split("."):
+        raw = label.encode("utf-8")[:63].decode("utf-8", "ignore").encode("utf-8")
+        out += bytes([len(raw)]) + raw
+    return out + b"\0"
+
+
+def _dns_record(name: str, rtype: int, rdata: bytes, *, unique: bool = False) -> bytes:
+    rclass = 1 | (0x8000 if unique else 0)  # IN, plus the mDNS cache-flush bit
+    return _dns_name(name) + struct.pack("!HHIH", rtype, rclass, 120, len(rdata)) + rdata
+
+
+def _read_dns_name(data: bytes, offset: int) -> tuple[str, int]:
+    labels: list[str] = []
+    end: int | None = None
+    for _ in range(128):
+        length = data[offset]
+        if length & 0xC0 == 0xC0:
+            end = offset + 2 if end is None else end
+            offset = ((length & 0x3F) << 8) | data[offset + 1]
+            continue
+        offset += 1
+        if length == 0:
+            return ".".join(labels), offset if end is None else end
+        labels.append(data[offset : offset + length].decode("utf-8"))
+        offset += length
+    raise ValueError("DNS name too long or compression loop")
+
+
+def _parse_dns(data: bytes):
+    """Returns (id, flags, [(name, qtype, qclass)], [(name, rtype, rdata_offset, rdlen)])."""
+    query_id, flags, qd, an, ns, ar = struct.unpack_from("!6H", data)
+    offset = 12
+    questions = []
+    for _ in range(qd):
+        name, offset = _read_dns_name(data, offset)
+        qtype, qclass = struct.unpack_from("!HH", data, offset)
+        offset += 4
+        questions.append((name.lower(), qtype, qclass))
+    records = []
+    for _ in range(an + ns + ar):
+        name, offset = _read_dns_name(data, offset)
+        rtype, _rclass, _ttl, rdlen = struct.unpack_from("!HHIH", data, offset)
+        offset += 10
+        if offset + rdlen > len(data):
+            raise ValueError("truncated record")
+        records.append((name.lower(), rtype, offset, rdlen))
+        offset += rdlen
+    return query_id, flags, questions, records
+
+
+def _mdns_query() -> bytes:
+    # QU bit asks responders for a unicast reply; the ephemeral source port makes this a
+    # "legacy unicast" query too, so the hub never needs to bind UDP 5353.
+    question = _dns_name(SERVICE_TYPE) + struct.pack("!HH", _PTR, 0x8001)
+    return struct.pack("!6H", 0, 0, 1, 0, 0, 0) + question
+
+
+def _txt_items(rdata: bytes) -> dict[str, str]:
+    items: dict[str, str] = {}
+    offset = 0
+    while offset < len(rdata):
+        length = rdata[offset]
+        key, _, value = rdata[offset + 1 : offset + 1 + length].partition(b"=")
+        items[key.decode("utf-8", "replace").lower()] = value.decode("utf-8", "replace")
+        offset += 1 + length
+    return items
+
+
+class _MdnsResponder(asyncio.DatagramProtocol):
     def __init__(self, service: ClusterService) -> None:
         self.service = service
         self.transport: asyncio.DatagramTransport | None = None
@@ -116,43 +196,54 @@ class _Responder(asyncio.DatagramProtocol):
         self.transport = transport
 
     def datagram_received(self, data: bytes, addr) -> None:
+        if not self.service.sharing or self.transport is None:
+            return
         try:
-            message = json.loads(data[:512].decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
+            query_id, flags, questions, _ = _parse_dns(data[:_MAX_PACKET])
+        except (IndexError, ValueError, struct.error):
             return
-        if message != _DISCOVER_MESSAGE or not self.service.sharing or self.transport is None:
+        asked = [q for q in questions if q[0] == SERVICE_TYPE and q[1] in (_PTR, _ANY)]
+        if flags & 0x8000 or not asked:
             return
-        reply = {
-            "inferbridge": "node",
-            "v": 1,
-            "id": self.service.node_id,
-            "name": self.service.name,
-            "port": self.service.settings.port,
-        }
-        self.transport.sendto(json.dumps(reply).encode("utf-8"), addr)
+        legacy = addr[1] != DISCOVERY_PORT
+        unicast = legacy or any(q[2] & 0x8000 for q in asked)
+        packet = self.service.mdns_answer(query_id if legacy else 0, echo_question=legacy)
+        with contextlib.suppress(OSError):
+            self.transport.sendto(packet, addr if unicast else (MDNS_GROUP, DISCOVERY_PORT))
 
 
-class _Collector(asyncio.DatagramProtocol):
+class _MdnsCollector(asyncio.DatagramProtocol):
     def __init__(self, own_id: str) -> None:
         self.own_id = own_id
         self.found: dict[str, dict[str, Any]] = {}
 
     def datagram_received(self, data: bytes, addr) -> None:
+        data = data[:_MAX_PACKET]
         try:
-            message = json.loads(data[:512].decode("utf-8"))
-            node_id, name, port = str(message["id"]), str(message["name"]), int(message["port"])
-        except (UnicodeDecodeError, ValueError, KeyError, TypeError):
+            _, flags, _, records = _parse_dns(data)
+            ports: dict[str, int] = {}
+            txt: dict[str, dict[str, str]] = {}
+            for name, rtype, start, length in records:
+                if not name.endswith("." + SERVICE_TYPE):
+                    continue
+                if rtype == _SRV:
+                    ports[name] = struct.unpack_from("!H", data, start + 4)[0]
+                elif rtype == _TXT:
+                    txt[name] = _txt_items(data[start : start + length])
+        except (IndexError, ValueError, struct.error):
             return
-        if message.get("inferbridge") != "node" or node_id == self.own_id:
+        if not flags & 0x8000:
             return
-        if not 1 <= port <= 65535:
-            return
-        host = addr[0]
-        self.found[node_id] = {
-            "id": node_id[:64],
-            "name": name[:64],
-            "url": f"http://{host}:{port}",
-        }
+        for instance, port in ports.items():
+            info = txt.get(instance, {})
+            node_id = info.get("id", "")[:64]
+            if not node_id or node_id == self.own_id or not 1 <= port <= 65535:
+                continue
+            self.found[node_id] = {
+                "id": node_id,
+                "name": (info.get("name") or node_id)[:64],
+                "url": f"http://{addr[0]}:{port}",
+            }
 
 
 class ClusterService:
@@ -181,7 +272,7 @@ class ClusterService:
             transport=transport, timeout=httpx.Timeout(10.0, read=None)
         )
         self._poller: asyncio.Task | None = None
-        self._responder: _Responder | None = None
+        self._responder: _MdnsResponder | None = None
         self._load()
 
     # --- persistence -------------------------------------------------------
@@ -334,14 +425,28 @@ class ClusterService:
             self.stop_responder()
 
     async def start_responder(self, host: str) -> int | None:
-        """Answer LAN discovery broadcasts; returns the bound UDP port."""
-        loop = asyncio.get_running_loop()
+        """Answer mDNS browse queries for SERVICE_TYPE; returns the bound UDP port."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         try:
-            transport, protocol = await loop.create_datagram_endpoint(
-                lambda: _Responder(self), local_addr=(host, self.discovery_port)
+            # Share UDP 5353 with the OS mDNS stack (Windows DNS Client, Avahi, Bonjour).
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if hasattr(socket, "SO_REUSEPORT"):
+                with contextlib.suppress(OSError):
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+            sock.bind((host, self.discovery_port))
+            if not host_is_loopback(host):
+                for interface in detect_private_lan_ipv4() or ["0.0.0.0"]:
+                    membership = socket.inet_aton(MDNS_GROUP) + socket.inet_aton(interface)
+                    with contextlib.suppress(OSError):
+                        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+            sock.setblocking(False)
+            transport, protocol = await asyncio.get_running_loop().create_datagram_endpoint(
+                lambda: _MdnsResponder(self), sock=sock
             )
         except OSError as exc:
-            self.discovery_error = f"Discovery port {self.discovery_port} unavailable: {exc}"
+            sock.close()
+            self.discovery_error = f"mDNS port {self.discovery_port} unavailable: {exc}"
             logger.warning(self.discovery_error)
             return None
         self.discovery_error = None
@@ -353,27 +458,66 @@ class ClusterService:
             self._responder.transport.close()
         self._responder = None
 
-    # --- hub role: discovery, peers, polling --------------------------------
+    def mdns_answer(self, query_id: int, *, echo_question: bool) -> bytes:
+        label = f"{self.name}-{self.node_id[:6]}".replace(".", "-")
+        instance = f"{label}.{SERVICE_TYPE}"
+        host = f"inferbridge-{self.node_id}.local"
+        txt = b"".join(
+            bytes([len(item)]) + item
+            for item in (
+                f"id={self.node_id}".encode(),
+                f"name={self.name}".encode()[:250],
+                b"v=1",
+            )
+        )
+        answers = [_dns_record(SERVICE_TYPE, _PTR, _dns_name(instance))]
+        port = int(self.settings.port)
+        extra = [
+            _dns_record(
+                instance, _SRV, struct.pack("!3H", 0, 0, port) + _dns_name(host), unique=True
+            ),
+            _dns_record(instance, _TXT, txt, unique=True),
+            *(
+                _dns_record(host, _A, socket.inet_aton(ip), unique=True)
+                for ip in detect_private_lan_ipv4()
+            ),
+        ]
+        question = _dns_name(SERVICE_TYPE) + struct.pack("!HH", _PTR, 1) if echo_question else b""
+        header = struct.pack(
+            "!6H", query_id, 0x8400, int(echo_question), len(answers), 0, len(extra)
+        )
+        return header + question + b"".join(answers + extra)
 
-    def _broadcast_targets(self) -> list[str]:
-        # ponytail: assumes /24 LANs; read real netmasks (psutil) if a /16 home LAN appears.
-        targets = ["255.255.255.255"]
-        for address in detect_private_lan_ipv4():
-            targets.append(address.rsplit(".", 1)[0] + ".255")
-        return targets
+    # --- hub role: discovery, peers, polling --------------------------------
 
     async def discover(
         self, *, timeout: float = 1.5, targets: list[str] | None = None
     ) -> list[dict[str, Any]]:
-        loop = asyncio.get_running_loop()
-        transport, collector = await loop.create_datagram_endpoint(
-            lambda: _Collector(self.node_id), local_addr=("0.0.0.0", 0), allow_broadcast=True
-        )
+        """Browse SERVICE_TYPE over mDNS. ``targets`` replaces the multicast group (tests)."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
         try:
-            message = json.dumps(_DISCOVER_MESSAGE).encode("utf-8")
-            for host in targets or self._broadcast_targets():
-                with contextlib.suppress(OSError):
-                    transport.sendto(message, (host, self.discovery_port))
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 255)
+            sock.bind(("0.0.0.0", 0))
+            sock.setblocking(False)
+            transport, collector = await asyncio.get_running_loop().create_datagram_endpoint(
+                lambda: _MdnsCollector(self.node_id), sock=sock
+            )
+        except OSError:
+            sock.close()
+            raise
+        try:
+            query = _mdns_query()
+            if targets:
+                for host in targets:
+                    with contextlib.suppress(OSError):
+                        transport.sendto(query, (host, self.discovery_port))
+            else:
+                for interface in detect_private_lan_ipv4() or ["0.0.0.0"]:
+                    with contextlib.suppress(OSError):
+                        sock.setsockopt(
+                            socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(interface)
+                        )
+                        transport.sendto(query, (MDNS_GROUP, self.discovery_port))
             await asyncio.sleep(timeout)
         finally:
             transport.close()

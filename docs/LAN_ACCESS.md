@@ -81,7 +81,7 @@ If another device cannot connect, verify:
 4. Windows Firewall allows the InferBridge process or active port on the Private profile.
 5. Client and server can route to each other without guest Wi-Fi or VLAN isolation.
 
-[Shared PCs](MULTI_NODE.md) uses this LAN listener and its API key. Workers also listen on UDP port 48653 for discovery while **Share this PC** is on. Allow it on Private profiles, or skip scanning and type the worker's address.
+[Shared PCs](MULTI_NODE.md) uses this LAN listener and its API key. Workers also answer mDNS discovery on UDP port 5353 while **Share this PC** is on. Allow it on Private profiles, or skip scanning and type the worker's address.
 
 ## Configuration precedence
 

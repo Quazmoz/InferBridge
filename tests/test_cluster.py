@@ -201,16 +201,30 @@ def test_remote_model_actions_are_allow_listed_and_local_only(nodes):
     assert remote.get("/v1/cluster", headers=LOCAL_UI).status_code == 403
 
 
-def test_discovery_finds_a_sharing_worker_on_loopback(tmp_path):
+def test_mdns_discovery_finds_a_sharing_worker_on_loopback(tmp_path):
     async def scenario():
         worker = cluster.ClusterService(_settings(tmp_path, "w"), manager=None, discovery_port=0)
         worker.sharing = True
         port = await worker.start_responder("127.0.0.1")
         hub = cluster.ClusterService(_settings(tmp_path, "h"), manager=None, discovery_port=port)
         try:
-            return worker.node_id, await hub.discover(timeout=0.3, targets=["127.0.0.1"])
+            found = await hub.discover(timeout=0.3, targets=["127.0.0.1"])
+            worker.sharing = False
+            hidden = await hub.discover(timeout=0.3, targets=["127.0.0.1"])
+            return worker.node_id, found, hidden
         finally:
             worker.stop_responder()
 
-    worker_id, found = asyncio.run(scenario())
+    worker_id, found, hidden = asyncio.run(scenario())
     assert [(row["id"], row["url"]) for row in found] == [(worker_id, "http://127.0.0.1:8000")]
+    assert hidden == []
+
+
+def test_mdns_parser_follows_compressed_names():
+    # Other mDNS stacks compress names; "x" + pointer to offset 12 must decode in full.
+    packet = b"\0" * 12 + cluster._dns_name(cluster.SERVICE_TYPE) + b"\x01x\xc0\x0c"
+    name, end = cluster._read_dns_name(packet, 12 + len(cluster._dns_name(cluster.SERVICE_TYPE)))
+    assert name == "x." + cluster.SERVICE_TYPE
+    assert end == len(packet)
+    with pytest.raises(ValueError):
+        cluster._read_dns_name(b"\xc0\x00", 0)
