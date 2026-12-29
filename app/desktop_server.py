@@ -299,7 +299,9 @@ def run_server(
     )
     monitor.start()
     try:
-        server.run()
+        from app.cluster_tls import run_with_peer_tls
+
+        run_with_peer_tls(server, app, host=app.state.settings.host, port=port)
     finally:
         monitor_stop.set()
         monitor.join(timeout=3)

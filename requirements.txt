@@ -14,6 +14,7 @@ uvicorn[standard]>=0.27.0
 pydantic>=2.6.0
 # Async client used by the Hugging Face model search endpoint.
 httpx>=0.27.0
+cryptography>=44.0.0
 
 # --- Utilities ---
 python-dotenv>=1.0.0

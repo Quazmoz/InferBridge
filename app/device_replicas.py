@@ -111,6 +111,49 @@ def _service_s(manager: Any, model_id: str, device: str, *, batched: bool = Fals
     return _tokens(manager).get(model_id, _DEFAULT_TOKENS) / rate
 
 
+def _expected_finish(
+    manager: Any,
+    model_id: str,
+    candidate: tuple[asyncio.Lock, Replica | None, str],
+    service: dict[str, float],
+    now: float,
+) -> float:
+    lock, _, device = candidate
+    load = _load(manager, model_id, device)
+    capacity = lock.capacity if isinstance(lock, EngineGate) else 1
+    full = lock.full() if isinstance(lock, EngineGate) else lock.locked()
+    free = 0 if full else capacity - lock.active if isinstance(lock, EngineGate) else 1
+    backlog = max(0, load.queued - free + int(not full)) / capacity * service[device]
+    if full:
+        elapsed = now - (load.started if load.started is not None else now)
+        backlog += max(service[device] - elapsed, 0.1 * service[device])
+    return backlog + service[device]
+
+
+def expected_finish_seconds(manager: Any, model_id: str) -> float | None:
+    """Return the primary/replica expected finish time without acquiring a slot."""
+
+    engine = manager.engines.get(model_id)
+    primary_lock = manager.locks.get(model_id)
+    if engine is None or primary_lock is None:
+        return None
+    candidates: list[tuple[asyncio.Lock, Replica | None, str]] = [
+        (primary_lock, None, str(getattr(engine, "device", "")))
+    ]
+    candidates.extend(
+        (replica.lock, replica, replica.device)
+        for replica in dispatchable(manager, model_id, engine)
+    )
+    now = time.monotonic()
+    service = {
+        device: _service_s(
+            manager, model_id, device, batched=isinstance(lock, EngineGate) and lock.active > 0
+        )
+        for lock, _, device in candidates
+    }
+    return min(_expected_finish(manager, model_id, item, service, now) for item in candidates)
+
+
 def replicas(manager: Any, model_id: str) -> list[Replica]:
     return list(_pools(manager).get(model_id, ()))
 
@@ -233,20 +276,10 @@ async def acquire_fastest_free(
         for lock, _, device in candidates
     }
 
-    def finish(candidate: tuple[asyncio.Lock, Replica | None, str]) -> float:
-        lock, _, device = candidate
-        load = _load(manager, model_id, device)
-        capacity = lock.capacity if isinstance(lock, EngineGate) else 1
-        full = lock.full() if isinstance(lock, EngineGate) else lock.locked()
-        free = 0 if full else capacity - lock.active if isinstance(lock, EngineGate) else 1
-        backlog = max(0, load.queued - free + int(not full)) / capacity * service[device]
-        if full:
-            elapsed = now - (load.started if load.started is not None else now)
-            backlog += max(service[device] - elapsed, 0.1 * service[device])
-        return backlog + service[device]
-
-    target = min(candidates, key=finish)  # ties keep the primary first
-    best = finish(target)
+    target = min(
+        candidates, key=lambda item: _expected_finish(manager, model_id, item, service, now)
+    )
+    best = _expected_finish(manager, model_id, target, service, now)
     candidates = sorted(
         (c for c in candidates if service[c[2]] <= best), key=lambda c: service[c[2]]
     )

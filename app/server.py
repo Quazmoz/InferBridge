@@ -1915,8 +1915,20 @@ def main(argv: list[str] | None = None) -> int:
             "Binding to 0.0.0.0 exposes the server on your LAN. Use a trusted network only."
         )
 
-    uvicorn.run(create_app(resolved), host=resolved.host, port=resolved.port)
-    return 0
+    app = create_app(resolved)
+    server = uvicorn.Server(
+        uvicorn.Config(
+            app,
+            host=resolved.host,
+            port=resolved.port,
+            log_level="info",
+            access_log=False,
+        )
+    )
+    app.state.shutdown_callback = lambda: setattr(server, "should_exit", True)
+    from app.cluster_tls import run_with_peer_tls
+
+    return 0 if run_with_peer_tls(server, app, host=resolved.host, port=resolved.port) else 1
 
 
 if __name__ == "__main__":

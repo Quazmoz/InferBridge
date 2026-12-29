@@ -36,6 +36,25 @@ def test_dependabot_targets_dev_with_conservative_dependency_domains() -> None:
     assert '"ruff"' in config
 
 
+def test_tls_dependency_is_consistent_across_runtime_profiles() -> None:
+    manifests = (
+        "pyproject.toml",
+        "requirements.txt",
+        "requirements-dev.txt",
+        "requirements-convert.txt",
+        "requirements/release.txt",
+        "requirements/linux.in",
+        "requirements/linux-baseline.txt",
+        "requirements/linux.lock",
+    )
+    for path in manifests:
+        assert "cryptography" in _read(path), path
+
+    assert "cryptography==51.0.1" in _read("requirements/release.txt")
+    assert "cryptography==51.0.1" in _read("requirements/linux-baseline.txt")
+    assert "cryptography==51.0.1 \\" in _read("requirements/linux.lock")
+
+
 def test_github_hosted_build_workflows_are_retired() -> None:
     # Manual Azure DevOps and the tag-driven github-release.yml (both through
     # scripts/build_release.ps1) are the only packaged Windows/release build paths.

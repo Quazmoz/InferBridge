@@ -40,6 +40,8 @@ Source/CLI mode applies the same security intent at the request boundary. If it 
 
 When a key is configured, **all non-loopback HTTP access remains authenticated**. `/v1/*` uses the established API-key dependencies and throttling. Remote browser UI, static assets, and health endpoints also require the bearer key. Loopback UI and health probes remain available without credentials so the tray and local supervisors continue to work normally. A normal browser navigation cannot attach a bearer header to the top-level InferBridge page, so LAN access is intended primarily for authenticated API clients such as SDKs, Open WebUI, n8n, and other trusted tools rather than exposing the built-in UI remotely.
 
+Shared PCs uses a separate HTTPS listener on the server port plus one for paired worker traffic when a protected credential store is available. The original HTTP listener remains available for the local browser UI. The hub pins a worker's self-signed certificate fingerprint returned during pairing; if the certificate changes, remove and re-pair to trust it again. The Shared PCs panel labels peers that remain on unencrypted HTTP. This protects PC-to-PC forwarding, not unrelated client-to-hub traffic.
+
 A GUI-managed key can be generated in Network / API settings. Advanced users can instead provide:
 
 ```powershell

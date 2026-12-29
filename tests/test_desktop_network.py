@@ -317,6 +317,7 @@ def test_uvicorn_uses_resolved_desktop_host(monkeypatch):
     captured = {}
     fake_app = FastAPI()
     fake_app.state.settings = SimpleNamespace(host="0.0.0.0")
+    fake_app.state.cluster = SimpleNamespace(_tls_private_key="")
 
     class FakeConfig:
         def __init__(self, app, **kwargs):

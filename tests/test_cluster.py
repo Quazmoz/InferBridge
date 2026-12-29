@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import cluster
+from app import cluster, device_replicas
 from app.config import BASE_DIR, Settings
 from app.server import create_app
 
@@ -27,10 +28,13 @@ class _Bridge(httpx.AsyncBaseTransport):
     def __init__(self, peer: TestClient) -> None:
         self.peer = peer
         self.down = False
+        self.failure: httpx.HTTPError | None = None
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if self.down:
             raise httpx.ConnectError("peer offline", request=request)
+        if self.failure is not None:
+            raise self.failure
         await request.aread()
 
         def call():
@@ -114,6 +118,8 @@ def test_pairing_issues_a_peer_token_and_persists_it_sealed(nodes, tmp_path):
     paired = _pair(hub, peer)
 
     assert paired["reachable"] is True
+    assert len(paired["tls_fingerprint"]) == 64
+    assert paired["encrypted"] is False
     issued = peer.get("/v1/cluster").json()["issued"]
     assert [row["name"] for row in issued] == [hub.app.state.cluster.name]
     # The one-time code is spent.
@@ -165,11 +171,17 @@ def test_chat_is_forwarded_to_the_peer_that_has_the_model(nodes):
     assert response.status_code == 200, response.text
     assert response.headers[cluster.NODE_HEADER] == paired["name"]
     assert response.json()["choices"][0]["message"]["content"]
+    assert hub.app.state.cluster.peers[paired["id"]].speeds["generation"] > 0
+
+    local = _chat(hub, model="auto")
+    assert local.headers[cluster.NODE_HEADER] == hub.app.state.cluster.name
 
     streamed = _chat(hub, stream=True)
     assert streamed.status_code == 200
     assert "data: [DONE]" in streamed.text
-    assert hub.app.state.cluster.peers[paired["id"]].inflight == 0
+    learned = hub.app.state.cluster.peers[paired["id"]]
+    assert learned.inflight == 0
+    assert learned.ttft_s is not None
 
 
 def test_unreachable_peer_falls_back_to_local_and_loop_guard_holds(nodes):
@@ -184,12 +196,63 @@ def test_unreachable_peer_falls_back_to_local_and_loop_guard_holds(nodes):
         headers={cluster.FORWARDED_HEADER: "1"},
     )
     assert looped.status_code == 409
-    assert cluster.NODE_HEADER not in looped.headers
+    assert looped.headers[cluster.NODE_HEADER] == hub.app.state.cluster.name
 
     bridge.down = True
     response = _chat(hub)
     assert response.status_code == 409  # served (and refused) locally, not a 502
     assert hub.app.state.cluster.peers[paired["id"]].reachable is False
+
+
+def test_ambiguous_peer_failure_does_not_retry_locally(nodes):
+    hub, peer, bridge = nodes
+    paired = _pair(hub, peer)
+    _load_on_peer(hub, paired["id"])
+    bridge.failure = httpx.ReadTimeout("peer response interrupted")
+
+    response = _chat(hub)
+
+    assert response.status_code == 502
+    assert "not retried" in response.json()["detail"]
+
+
+def test_expected_finish_compares_local_speed_and_peer_speed(tmp_path):
+    lock = asyncio.Lock()
+    asyncio.run(lock.acquire())
+    manager = SimpleNamespace(
+        engines={CHAT: SimpleNamespace(device="CPU")},
+        locks={CHAT: lock},
+        catalog={CHAT: SimpleNamespace(backend="chat")},
+        force_mock=True,
+    )
+    device_replicas._speeds(manager).setdefault(CHAT, {})["CPU"] = 20.0
+    device_replicas._load(manager, CHAT, "CPU").started = time.monotonic() - 0.5
+    service = cluster.ClusterService(_settings(tmp_path, "route"), manager)
+    peer = cluster.Peer(
+        id="slow",
+        name="slow peer",
+        url="http://peer.test:8000",
+        token="peer-token",
+        reachable=True,
+        models=[{"id": CHAT, "loaded": True}],
+        rtt_s=0.01,
+        speeds={"generation": 3.0},
+        speed_updated={"generation": time.time()},
+    )
+    service.peers[peer.id] = peer
+
+    assert service.choose_peer(CHAT) is None
+    assert service.last_routing[CHAT]["node"] == service.name
+
+
+def test_peer_speed_has_conservative_cold_start_and_decays(tmp_path):
+    service = cluster.ClusterService(_settings(tmp_path, "speed"), manager=None)
+    peer = cluster.Peer(id="p", name="p", url="http://peer.test:8000")
+
+    assert service._peer_speed(peer, "generation") == cluster._COLD_SPEED["generation"]
+    peer.speeds["generation"] = 40.0
+    peer.speed_updated["generation"] = time.time() - cluster._SPEED_HALF_LIFE_SECONDS
+    assert service._peer_speed(peer, "generation") == pytest.approx(24.0, abs=0.2)
 
 
 def test_remote_model_actions_are_allow_listed_and_local_only(nodes):

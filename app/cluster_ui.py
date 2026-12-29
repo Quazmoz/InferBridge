@@ -113,8 +113,16 @@ function renderPeers(state, found) {
     const pin = el('input', {class: 'cl-input', id: 'cl-code', inputmode: 'numeric', maxlength: '6', size: '7', placeholder: 'Code', 'aria-label': 'Pairing code'});
     const pair = (address) => act(() => api('/v1/cluster/peers', 'POST', {url: address || url.value, code: pin.value.trim()}), 'Paired.');
     const list = el('ul', {class: 'cl-list'});
+    const routing = Object.entries(state.routing || {}).map(([model, choice]) =>
+        `${model}: ${choice.node} (${Math.round(choice.expected_finish_s * 1000)} ms expected)`);
+    const routeSummary = routing.length
+        ? el('p', {class: 'cl-note', text: `Last routing choices - ${routing.join('; ')}`})
+        : null;
     for (const peer of state.peers) {
         const models = el('div', {class: 'cl-models'});
+        const speeds = Object.entries(peer.speeds || {}).map(([kind, speed]) =>
+            `${kind}: ${Number(speed.per_second).toFixed(1)} ${speed.unit}/s`).join('; ');
+        const connection = peer.encrypted ? 'HTTPS encrypted' : 'Unencrypted HTTP';
         for (const model of peer.models) {
             models.append(el('div', {class: 'cl-row'},
                 el('span', {text: `${model.id} - ${model.loaded ? `loaded on ${model.device || '?'}` : (model.status || 'available')}`}),
@@ -124,7 +132,7 @@ function renderPeers(state, found) {
         }
         list.append(el('li', {class: 'cl-card'},
             el('h5', {}, el('span', {class: `cl-dot ${peer.reachable ? 'ok' : 'bad'}`, 'aria-hidden': 'true'}), `${peer.name} (${peer.reachable ? 'online' : 'offline'})`),
-            el('p', {class: 'cl-note', text: peer.error ? `${peer.url} - ${peer.error}` : `${peer.url} - ${peer.inflight} request(s) in flight`}),
+            el('p', {class: 'cl-note', text: peer.error ? `${peer.url} - ${connection} - ${peer.error}` : `${peer.url} - ${connection} - ${peer.inflight} request(s) in flight${peer.rtt_ms == null ? '' : ` - ${peer.rtt_ms} ms RTT`}${peer.ttft_ms == null ? '' : ` - ${peer.ttft_ms} ms TTFT`}${speeds ? ` - ${speeds}` : ''}`}),
             el('div', {class: 'cl-row'}, button('Remove', () => act(() => api(`/v1/cluster/peers/${encodeURIComponent(peer.id)}`, 'DELETE'), 'Removed.'))),
             models));
     }
@@ -135,6 +143,7 @@ function renderPeers(state, found) {
     }
     peersSection.replaceChildren(
         el('h4', {id: 'cl-peers-h', text: 'Use other PCs'}),
+        ...(routeSummary ? [routeSummary] : []),
         el('div', {class: 'cl-row'}, button('Scan network', () => act(async () => { lastFound = (await api('/v1/cluster/discover', 'POST', {})).nodes; }, 'Scan finished.'))),
         nearby,
         el('div', {class: 'cl-row'}, url, pin, button('Pair', () => pair(), {class: 'ch-btn primary'})),

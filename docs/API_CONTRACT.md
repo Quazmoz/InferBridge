@@ -212,7 +212,7 @@ Response: `{"id", "object": "rerank", "model", "results": [{"index", "relevance_
 
 ### Shared PCs (multi-node extension)
 
-Chat, Responses, embeddings and rerank requests that name a model can be served by a paired InferBridge PC. A response served by another PC carries `X-InferBridge-Node`. `GET /v1/models` adds `peers` to models loaded on paired PCs. It also lists models loaded only on a paired PC, with `owned_by: "peer:<name>"`. Pairing, discovery and the `/v1/cluster/*` routes are described in [Shared PCs](MULTI_NODE.md).
+Chat, Responses, embeddings and rerank requests that name a model can be served by a paired InferBridge PC. The hub compares expected finish times using local replica throughput, peer generation or request throughput, in-flight work and polling round-trip time. A conservative cold-start estimate is used and stale measurements decay toward it; embedding and rerank speeds are tracked separately from generation. Every response carries `X-InferBridge-Node` naming the PC that ran it. `GET /v1/models` adds `peers` to models loaded on paired PCs. It also lists models loaded only on a paired PC, with `owned_by: "peer:<name>"`. Code-based pairing returns a self-signed certificate and SHA-256 fingerprint; subsequent peer traffic uses HTTPS on the worker's port plus one and pins that certificate. mDNS never establishes a trust pin. Ambiguous failures after dispatch return `502` instead of risking duplicate execution. Pairing, discovery and the `/v1/cluster/*` routes are described in [Shared PCs](MULTI_NODE.md).
 
 ## Local management routes
 

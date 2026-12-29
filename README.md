@@ -242,7 +242,7 @@ This describes the current source tree, not a promise that every feature exists 
 | System Doctor and storage | Runtime/device discovery, hardware advice, operations monitoring, diagnostics, model/cache inventory and confirmed cleanup. |
 | Local API | Live endpoint and loaded-model discovery, self-test, client setup guides and supported native one-click integrations. |
 | Desktop operation | Windows tray, native WinUI, browser UI, health probes, authenticated LAN settings and controlled shutdown. |
-| Shared PCs | Pair other InferBridge PCs on your LAN and send requests to whichever PC has the model loaded ([details](docs/MULTI_NODE.md)). |
+| Shared PCs | Pair other InferBridge PCs, route work by learned expected finish time, and pin HTTPS certificates for encrypted peer traffic ([details](docs/MULTI_NODE.md)). |
 
 <a name="visual-preview"></a>
 <a name="video-walkthrough"></a>

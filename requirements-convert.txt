@@ -10,5 +10,8 @@ optimum-intel[openvino]>=1.21.0
 nncf>=2.14.0
 huggingface_hub>=0.25.0
 
+# Used by the server's pinned HTTPS peer transport.
+cryptography>=44.0.0
+
 # Optional faster Hugging Face downloads (Xet protocol).
 hf_xet>=0.1.0
