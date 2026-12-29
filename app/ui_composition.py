@@ -29,6 +29,7 @@ from app import (
     chat_context_ui,
     chat_guard_ui,
     chat_queue_ui,
+    cluster_ui,
     connection_hub_ui,
     context_budget_ui,
     conversation_management_ui,
@@ -111,6 +112,8 @@ COMPOSITION: tuple[UiExtension, ...] = (
     huggingface_access_ui.EXTENSION,
     desktop_operations_ui.EXTENSION,
     connection_hub_ui.EXTENSION,
+    # Anchors after the Connection Hub entry, so it must follow that extension.
+    cluster_ui.EXTENSION,
     gui_stability.EXTENSION,
     # Desktop-only surfaces. Registered always, rendered only when the capability is active.
     desktop_network_ui.EXTENSION,

@@ -29,3 +29,20 @@ def cleanup_ov_core():
 def isolate_desktop_keyring(monkeypatch):
     # Never read or write a developer's real Secret Service keyring from unit tests.
     monkeypatch.setenv("OV_LLM_DISABLE_SECRET_SERVICE", "1")
+
+
+@pytest.fixture(autouse=True)
+def isolate_cluster_state(monkeypatch, tmp_path):
+    # Never read a developer's real paired peers (or poll real PCs) from unit tests.
+    from app import cluster
+    from app.config import Settings
+
+    default = Settings.__dataclass_fields__["cluster_file"].default
+    real_init = cluster.ClusterService.__init__
+
+    def isolated_init(self, settings, *args, **kwargs):
+        if settings.cluster_file == default:
+            settings = settings.replace(cluster_file=tmp_path / "cluster.json")
+        real_init(self, settings, *args, **kwargs)
+
+    monkeypatch.setattr(cluster.ClusterService, "__init__", isolated_init)

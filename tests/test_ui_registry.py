@@ -75,6 +75,7 @@ SERVER_ORDER = (
     "inferbridge-huggingface-access-extension",
     "ovllm-desktop-operations-extension",
     "ovllm-connection-hub-extension",
+    "ovllm-cluster-extension",
     "ovllm-gui-stability-extension",
 )
 
