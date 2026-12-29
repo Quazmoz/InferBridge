@@ -25,6 +25,7 @@ from app import (
     model_registry as registry,
 )
 from app.config import BASE_DIR, Settings
+from app.engine_capacity import engine_lock
 from app.hardware_advisor import HardwareAdvisor, parse_auto_model
 from app.model_manager_core import *  # noqa: F401,F403 - preserve the public module contract
 from app.model_manager_core import (
@@ -200,6 +201,8 @@ class ModelManager(_CoreModelManager):
                     )
                 )
                 if needs_rebuild:
+                    from app.model_slots import batch_options
+
                     device = device_check.normalize_device(old_engine.device)
                     if not self.force_mock:
                         safe_device = model_load_safety.safe_load_device(
@@ -214,7 +217,7 @@ class ModelManager(_CoreModelManager):
                             )
                     draft = getattr(old_engine, "_ovllm_draft_model_path", None)
                     device, mode_properties = self.device_mode_target(model_id, device)
-                    build = partial(
+                    builder = partial(
                         create_engine,
                         model_id=model_id,
                         model_path=str(updated.abs_path(BASE_DIR)),
@@ -228,6 +231,10 @@ class ModelManager(_CoreModelManager):
                         max_response_len=updated.max_output_tokens,
                         kv_cache_precision=updated.kv_cache_precision,
                     )
+
+                    def build():
+                        return builder(**batch_options(self, updated, device, draft))
+
                     worker = asyncio.get_running_loop().run_in_executor(None, build)
                     replacement, cancelled = await self._await_resilient_future(worker)
                     if cancelled is not None:
@@ -254,7 +261,7 @@ class ModelManager(_CoreModelManager):
                         self.engines[model_id] = replacement
                         self.devices[model_id] = replacement.device
                         # Queued engine leases recheck this identity after acquiring.
-                        self.locks[model_id] = asyncio.Lock()
+                        self.locks[model_id] = engine_lock(replacement)
                         replacement = None
                         with contextlib.suppress(Exception):
                             old_engine.close()

@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from app import device_replicas, model_slots
 from app.config import BASE_DIR, Settings
+from app.engine_capacity import EngineGate
 from app.server import create_app
 from runtime.openvino_engine import GenResult, MockEngine
 
@@ -313,3 +314,48 @@ def test_cancelled_waiter_leaks_no_lock():
         assert not gpu.lock.locked()
 
     asyncio.run(scenario())
+
+
+def test_batch_dispatch_fills_fast_slots_and_handoff_drains_every_request():
+    async def scenario():
+        manager, (gpu, cpu) = _pool_manager({"GPU": 64, "CPU": 40, "NPU": 4})
+        primary_lock = asyncio.Lock()
+        gpu.lock = gate = EngineGate(2)
+        for _ in range(2):
+            assert (
+                await device_replicas.acquire_fastest_free(manager, "m", primary_lock, [gpu, cpu])
+                is gpu
+            )
+        assert gate.locked() and gate.full()
+        assert (
+            await device_replicas.acquire_fastest_free(manager, "m", primary_lock, [gpu, cpu])
+            is cpu
+        )
+        cpu.lock.release()
+
+        handoff = asyncio.create_task(gate.acquire())
+        await asyncio.sleep(0)
+        gate.release_slot()
+        await asyncio.sleep(0)
+        assert not handoff.done()
+        gate.release_slot()
+        assert await asyncio.wait_for(handoff, 1)
+        gate.release()
+        assert not gate.locked()
+
+    asyncio.run(scenario())
+
+
+def test_unload_is_busy_with_a_partly_occupied_batch(client, monkeypatch):
+    monkeypatch.setattr(MockEngine, "generation_capacity", 4)
+    _load(client, CHAT, device="GPU")
+    gate = _manager(client).get_lock(CHAT)
+    assert isinstance(gate, EngineGate)
+    client.portal.call(gate.acquire_slot)
+    assert not gate.full()
+    assert (
+        client.get(f"/v1/models/replicas?model={CHAT}").json()["primary_generation_capacity"] == 4
+    )
+    assert client.post("/v1/models/unload", json={"model": CHAT}).status_code == 409
+    client.portal.call(gate.release_slot)
+    assert client.post("/v1/models/unload", json={"model": CHAT}).status_code == 200

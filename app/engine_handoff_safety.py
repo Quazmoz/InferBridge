@@ -15,6 +15,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from app import device_replicas
+from app.engine_capacity import acquire_slot, release_slot
 
 _INSTALL_FLAG = "_ENGINE_HANDOFF_SAFETY_INSTALLED"
 _CURRENT_MODEL_AVAILABLE_COPY = "The currently loaded model remains available…"
@@ -95,15 +96,15 @@ async def current_engine_lease(manager: Any, requested_engine: Any) -> AsyncIter
             )
             if replica is not None:
                 if not device_replicas.is_current(manager, model_id, replica):
-                    replica.lock.release()
+                    release_slot(replica.lock)
                     continue
                 try:
                     yield replica.engine
                 finally:
-                    replica.lock.release()
+                    release_slot(replica.lock)
                 return
         else:
-            await current_lock.acquire()
+            await acquire_slot(current_lock)
 
         latest_engine = manager.engines.get(model_id)
         latest_lock = manager.get_lock(model_id)
@@ -112,13 +113,13 @@ async def current_engine_lease(manager: Any, requested_engine: Any) -> AsyncIter
             unmanaged and current_engine is requested_engine and latest_lock is current_lock
         ) or (latest_engine is current_engine and latest_lock is current_lock)
         if not stable:
-            current_lock.release()
+            release_slot(current_lock)
             continue
 
         try:
             yield current_engine
         finally:
-            current_lock.release()
+            release_slot(current_lock)
         return
 
 
@@ -148,7 +149,10 @@ def install_engine_handoff_safety() -> None:
     async def generate_with_current_engine(self, engine, prompt, params):
         async with self._track_generation():
             loop = asyncio.get_running_loop()
-            async with current_engine_lease(self, engine) as active_engine:
+            async with (
+                current_engine_lease(self, engine) as active_engine,
+                device_replicas.observe_generation(self, active_engine) as batched,
+            ):
                 started = time.monotonic()
                 worker = loop.run_in_executor(
                     None,
@@ -165,13 +169,17 @@ def install_engine_handoff_safety() -> None:
                     active_engine,
                     getattr(result, "completion_tokens", 0),
                     time.monotonic() - started,
+                    batched=batched(),
                 )
                 return result
 
     async def stream_with_current_engine(self, engine, prompt, params):
         async with self._track_generation():
             loop = asyncio.get_running_loop()
-            async with current_engine_lease(self, engine) as active_engine:
+            async with (
+                current_engine_lease(self, engine) as active_engine,
+                device_replicas.observe_generation(self, active_engine) as batched,
+            ):
                 started = time.monotonic()
                 worker = loop.run_in_executor(
                     None,
@@ -203,6 +211,7 @@ def install_engine_handoff_safety() -> None:
                         active_engine,
                         chunks,
                         time.monotonic() - started,
+                        batched=batched(),
                     )
                 finally:
                     cleanup_cancellation = await self._finish_stream_handle(

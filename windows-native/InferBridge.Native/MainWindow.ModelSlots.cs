@@ -96,6 +96,9 @@ public sealed partial class MainWindow
                 "One chat is not faster: a reply always runs on one device. Each copy uses about as much memory "
                     + "as the model again; on Intel Core Ultra PCs the GPU and NPU share system RAM. Only one "
                     + "engine can use the NPU. Copies stay until the model is unloaded or the server restarts.",
+                "Chat batching lets one CPU or GPU copy answer several chats at once. It uses extra memory "
+                    + "for a shared cache and is not meant to speed up one reply. The server's "
+                    + "OV_LLM_CHAT_BATCH_SIZE setting enables it.",
             })
             {
                 var text = Ui.Text(paragraph);
@@ -118,6 +121,8 @@ public sealed partial class MainWindow
                             + (copy.Message is { } message ? " · " + message : "")
                         : gib is double more ? "not used · needs about " + more.ToString("0.0") + " GB more memory"
                         : "not used";
+                int capacity = isPrimary ? status.PrimaryGenerationCapacity : copy?.GenerationCapacity ?? 1;
+                if (capacity > 1) detail += " · up to " + capacity + " chats at once";
                 var box = new CheckBox
                 {
                     Content = device + " — " + detail, Tag = device,

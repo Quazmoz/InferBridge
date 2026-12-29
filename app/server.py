@@ -713,7 +713,7 @@ def create_app(settings: Settings) -> FastAPI:
         kv_message = errors.format_kv_cache_precision_error(exc)
         if kv_message is not None:
             return HTTPException(status_code=409, detail=kv_message)
-        if isinstance(exc, model_manager.ContextBusyError):
+        if isinstance(exc, (model_manager.ContextBusyError, errors.ChatBatchPreflightError)):
             return HTTPException(status_code=409, detail=str(exc))
         if isinstance(exc, OSError):
             return HTTPException(

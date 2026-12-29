@@ -120,13 +120,16 @@ internal static class BackendContractTests
                 "a direct device needs no placement suffix");
         }
         using (var spread = System.Text.Json.JsonDocument.Parse(
-            """{"primary_device":"NPU","building":true,"replicas":[{"device":"GPU","state":"busy","served":3,"tokens_per_sec":21.5},{"device":"CPU","state":"error","served":0,"message":"line\nbreak"},{"device":"<b>","state":"ready"},{"device":"GPU.1","state":"hacked"}],"devices":[{"device":"CPU","memory_estimate_gib":1.2},{"device":"TPU"}]}"""))
+            """{"primary_device":"NPU","primary_generation_capacity":1,"building":true,"replicas":[{"device":"GPU","state":"busy","served":3,"tokens_per_sec":21.5,"generation_capacity":8},{"device":"CPU","state":"error","served":0,"message":"line\nbreak","generation_capacity":20},{"device":"<b>","state":"ready"},{"device":"GPU.1","state":"hacked"}],"devices":[{"device":"CPU","memory_estimate_gib":1.2},{"device":"TPU"}]}"""))
         {
             var status = ReplicaStatus.Parse(spread.RootElement);
             Check(status.PrimaryDevice == "NPU" && status.Building && status.Copies.Count == 2
                 && status.Copies[0].StateLabel == "answering" && status.Copies[0].Served == 3
                 && status.Copies[1].Message == "line break",
                 "replica rows must be allowlist-parsed with flattened messages");
+            Check(status.PrimaryGenerationCapacity == 1 && status.Copies[0].GenerationCapacity == 8
+                && status.Copies[1].GenerationCapacity == 1,
+                "replica capacity must be between one and eight");
             Check(status.Devices.Count == 1 && status.Devices[0].MemoryGib == 1.2,
                 "offered replica devices must be single CPU/GPU/NPU devices");
             using var slot = System.Text.Json.JsonDocument.Parse(

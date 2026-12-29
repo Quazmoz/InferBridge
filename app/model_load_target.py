@@ -14,6 +14,8 @@ import time
 from collections.abc import Callable
 from typing import Any
 
+from app.engine_capacity import engine_lock
+
 _INSTALL_FLAG = "_DEVICE_AUTHORITATIVE_LOAD_INSTALLED"
 _TARGETS_ATTR = "_requested_load_devices"
 _LOAD_WAIT_UPDATE_SECONDS = 5.0
@@ -395,7 +397,7 @@ def install_model_load_target_routing() -> None:
                     )
 
                     self.engines[model_id] = replacement
-                    self.locks[model_id] = asyncio.Lock()
+                    self.locks[model_id] = engine_lock(replacement)
                     self.devices[model_id] = replacement.device
                     replacement = None
 

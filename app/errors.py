@@ -264,8 +264,14 @@ def format_kv_cache_precision_error(exc: BaseException, *, loading: bool = False
     )
 
 
+class ChatBatchPreflightError(ValueError):
+    """An actionable batch preflight failure built only from trusted values."""
+
+
 def format_model_load_error(exc: BaseException, *, device: str | None = None) -> str:
     """Return a concise, actionable message for a failed model load."""
+    if isinstance(exc, ChatBatchPreflightError):
+        return str(exc)
     if is_openvino_tokenizer_runtime_error(exc):
         return format_openvino_tokenizer_runtime_error()
     kv_message = format_kv_cache_precision_error(exc, loading=True)

@@ -315,6 +315,9 @@ def test_device_replica_controls_explain_the_same_tradeoffs():
         assert "One chat is not faster" in source
         assert "about as much memory" in source and "share system RAM" in source
         assert "More devices" in source
+        assert "OV_LLM_CHAT_BATCH_SIZE" in source and "shared cache" in source
+        assert "chats at once" in source
+    assert "primary_generation_capacity" in html and "primary_generation_capacity" in client
 
 
 def test_vram_split_suggestion_is_shown_never_selected():

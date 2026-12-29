@@ -117,6 +117,26 @@ loaded chat model run one at a time on its device unless you add
 On integrated systems the processors can contend for memory bandwidth and power,
 so adding CPU or GPU work can also hurt chat latency.
 
+## Chat batching: one CPU or GPU copy, several requests
+
+Batching helps when several chats, apps or agents send requests at once. Instead of
+waiting for one reply to finish before starting the next, a CPU or GPU copy can
+generate tokens for several replies together. It does not split a reply across
+devices or make a single reply faster. The NPU still serves one request at a time.
+
+- Start the server with `OV_LLM_CHAT_BATCH_SIZE=8` (PowerShell:
+  `$env:OV_LLM_CHAT_BATCH_SIZE = '8'`) and load a text chat model on GPU. Use `1`
+  or unset the setting to return to normal. Settings apply to newly started servers.
+- **More devices** in both apps shows the capacity. Plain CPU or GPU copies can
+  batch; vision, NPU, combined-device targets and loads with a draft model do not.
+- Each batched copy uses extra RAM for one shared attention cache. Its size is
+  based on the model and its context limit, and the server checks that it fits
+  before loading. On the 0.6B model it uses a 1 GiB cache. The capacity is a
+  maximum, not a guarantee that every chat can use its full context at once.
+- Start with GPU alone. Adding a replica loads another copy of the weights;
+  check throughput and memory before adding devices. An active request still
+  blocks unload, even when the copy has room for more chats.
+
 ## Device replicas: use CPU, GPU and NPU together
 
 One generation cannot be split across devices efficiently (mixed CPU+GPU
@@ -272,5 +292,77 @@ All three devices delivered 3.3× the NPU-only throughput and 1.4× the GPU-only
 throughput. With a GPU primary, the dispatcher learned that the NPU was slower
 than waiting for the GPU under contention and sent most overflow to the CPU.
 This is one short run on a 15 W laptop; thermal state changes the numbers.
+
+### Phase 1: continuous batching on the Core Ultra 7 265U
+
+Same Qwen3 0.6B INT4 export and GenAI 2026.2.1, through the app's streaming
+HTTP API. Each client sent its next chat as soon as the previous one finished.
+Tests used 64 output tokens, one warm-up, and two runs per cell (ascending then
+descending worker count). Clients started new requests for eight seconds, then
+finished all outstanding requests; throughput includes that drain time. Compare
+rows in this table directly. The older baseline above used 96 tokens and three
+clients, so its numbers are context, not the denominator for these speedups.
+
+| Chat setup | 1 client req/s | 2 clients req/s | 4 clients req/s | 8 clients req/s | Mean latency at 8 (s) | At 8: working set / shared GPU memory (MiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| GPU, no batching | 0.46–0.63 | 0.46–0.66 | 0.48–0.65 | 0.45–0.57 | 14.0–17.7 | 951 / 571 |
+| GPU + NPU, no batching | 0.45–0.48 | 0.34–0.35 | 0.22–0.53 | 0.27–0.36 | 18.1–28.5 | 3,111 / 2,452 |
+| GPU + NPU + CPU, no batching | 0.36–0.43 | 0.30–0.39 | 0.35–0.41 | 0.28–0.35 | 20.4–20.5 | 3,718 / 2,452 |
+| **GPU batched** | 0.48–0.62 | 0.78–1.02 | 1.00–1.24 | **1.62–1.82** | **4.4–4.9** | 1,982 / 1,599 |
+| GPU batched + NPU | 0.41–0.48 | 0.60–0.73 | 0.95–1.10 | 1.41–1.82 | 4.4–5.7 | 3,434 / 2,827 |
+| GPU batched + NPU + CPU batched | 0.26–0.59 | 0.73–0.87 | 0.94–1.00 | 0.98–1.41 | 5.6–8.0 | 4,929 / 3,474 |
+
+Memory uses the highest sampled value for each counter, not a lifetime peak.
+Do not add the two columns together: Windows can account for shared allocations
+in both. GPU batching cost about 1 GiB more than the same GPU engine without
+batching. **For this model on this PC, start with batched GPU alone if serving
+several clients.** At eight clients it was about 2.8–4.1× as fast as unbatched
+GPU alone. The extra NPU copy took memory and served no requests in the matched
+batched GPU + NPU run. Adding both replicas did not beat batched GPU alone.
+One client saw no consistent win, so batching stays off by default.
+
+With three clients sending three 96-token chats each, batched GPU delivered
+**0.64–0.68 requests/s** at **4.43–4.65 s** mean latency in two runs
+(1,956 MiB working set / 1,577 MiB shared GPU memory). That compares with
+0.374 requests/s and 7.3 s for the earlier three-device replica baseline.
+In a CPU-only comparison at four clients and 64 tokens, batching raised
+throughput from **0.25–0.38** to **0.76–0.90 requests/s**, with sampled working
+set rising from 1,004 to 1,131 MiB and shared GPU memory staying at 3 MiB.
+
+### Phase 2: cross-device draft decoding
+
+Draft decoding tries to finish **one reply** faster by having another model
+guess tokens. It needs a smaller model with the same tokenizer and memory for
+that model. The probe below tested device compatibility with the same Qwen3
+0.6B weights on both sides: the matching 1.7B target download did not complete.
+It is a GenAI-only probe, not a performance result for a larger target or an
+app-server benchmark. Numbers are warm results at 96 output tokens.
+
+| GPU target | Time to first token (ms) | Output tok/s | Working set (MiB) |
+|---|---:|---:|---:|
+| GPU alone, automatic GPU cache precision | 104–133 | 34.0–36.0 | 1,302 |
+| CPU draft, automatic GPU cache precision | 64–97 | 22.3–31.6 | up to 2,144 |
+| NPU draft, automatic GPU cache precision | Rejected GPU state access with cache compression | — | — |
+| GPU alone, FP16 GPU cache | 45–66 | 50.2–52.5 | up to 1,458 |
+| NPU draft, FP16 GPU cache | 187 | 7.7–8.0 | up to 4,554 |
+
+On the repeat that captured acceptance counters, the CPU draft produced
+70–71 accepted tokens out of 96–97 proposed per warm reply (72–74%). The NPU
+draft accepted 61 of 126 (48%). A CPU draft sometimes showed text sooner but
+finished the same-size reply more slowly; an NPU draft needed the explicit
+FP16 cache and was much slower. Cross-device drafting is not exposed in the
+app without a verified win with a smaller, matching draft.
+
+### Phase 3: chat alongside embeddings and reranking
+
+| Workload | Evidence | Placement decision |
+|---|---|---|
+| GPU chat + CPU embeddings + CPU reranking | Not measured: the converted embedding and reranking weight downloads did not complete. | Keep the existing device choices and advisor behavior. |
+
+The built-in BGE embedding and reranker entries already recommend CPU in the
+Model Library. For an API-only test, request CPU explicitly when loading those
+slots and GPU for chat; omitting the device uses the server's configured
+default. There is no measured claim here that serving all three workloads
+together leaves chat throughput unchanged.
 
 In mock mode, benchmark results validate the server/UI flow only. Rerun on Windows with OpenVINO and converted model files for a real hardware recommendation. Ubuntu and Fedora remain experimental; validate CPU first, then test GPU/NPU only after OpenVINO lists those devices.

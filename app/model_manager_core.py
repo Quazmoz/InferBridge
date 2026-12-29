@@ -24,6 +24,7 @@ from typing import Any
 
 from app import device_modes, device_replicas, errors, model_registry as registry
 from app.config import BASE_DIR, Settings
+from app.engine_capacity import engine_lock
 from app.model_roles import is_generation_backend, kind_phrase
 from app.quantization_policy import npu_known_issue
 from runtime import device_check
@@ -439,14 +440,16 @@ class ModelManager:
         path = Path(draft_model).expanduser()
         path = path.resolve() if path.is_absolute() else (BASE_DIR / path).resolve()
         if not path.is_dir():
-            raise ValueError(f"Draft model path does not exist or is not a directory: {path}")
+            raise ValueError("Draft model path does not exist or is not a directory.")
         if not self.force_mock and not registry.is_openvino_model_dir(path):
-            raise ValueError(f"Draft model path is not a converted OpenVINO model: {path}")
+            raise ValueError("Draft model directory does not contain a converted OpenVINO model.")
         return str(path)
 
     def _build_engine(
         self, model_id: str, device: str, draft_model_path: str | None = None
     ) -> BaseEngine:
+        from app.model_slots import batch_options
+
         cfg = self.catalog[model_id]
         device, properties = self.device_mode_target(model_id, device)
         engine = create_engine(
@@ -460,6 +463,7 @@ class ModelManager:
             draft_model_path=draft_model_path,
             kv_cache_precision=cfg.kv_cache_precision,
             extra_properties=properties,
+            **batch_options(self, cfg, device, draft_model_path),
         )
         self.record_execution_devices(engine)
         return engine
@@ -583,7 +587,7 @@ class ModelManager:
                         )
 
                     self.engines[model_id] = engine
-                    self.locks[model_id] = asyncio.Lock()
+                    self.locks[model_id] = engine_lock(engine)
                     self.devices[model_id] = engine.device
                     self._set_progress(
                         model_id,

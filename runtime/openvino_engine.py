@@ -59,8 +59,8 @@ class GenResult:
 class StreamHandle:
     """Thread-safe bridge from a synchronous generation worker to an async caller."""
 
-    def __init__(self) -> None:
-        self._q: queue.Queue = queue.Queue(maxsize=1024)
+    def __init__(self, *, max_chunks: int = 1024) -> None:
+        self._q: queue.Queue = queue.Queue(maxsize=max_chunks)
         self.error: BaseException | None = None
         self.text = ""
         self._stop = threading.Event()
@@ -113,6 +113,7 @@ class BaseEngine:
     model_id: str = ""
     model_path: str = ""
     device: str = "CPU"
+    generation_capacity: int = 1
 
     def apply_chat_template(self, messages: list[dict], add_generation_prompt: bool = True) -> str:
         raise NotImplementedError
@@ -288,9 +289,10 @@ class MockRerankEngine(BaseEngine):
 
 
 class OpenVINOEngine(BaseEngine):
-    """Wrap ``openvino_genai.LLMPipeline``."""
+    """Wrap a standard or continuous-batching GenAI text pipeline."""
 
     backend = "openvino-genai"
+    _batch = None
 
     def __init__(
         self,
@@ -299,6 +301,9 @@ class OpenVINOEngine(BaseEngine):
         device: str,
         plugin_config: dict | None = None,
         draft_model_path: str | None = None,
+        *,
+        batch_size: int = 1,
+        batch_cache_gib: int = 0,
     ) -> None:
         import openvino_genai as ov_genai
 
@@ -307,8 +312,24 @@ class OpenVINOEngine(BaseEngine):
         self.model_path = str(model_path)
         self.device = normalize_device(device)
         self._closed = False
+        self._batch = None
+        self.generation_capacity = batch_size
 
         config = dict(plugin_config or {})
+        if batch_size > 1:
+            from runtime.chat_batching import ChatBatch
+
+            scheduler = ov_genai.SchedulerConfig()
+            scheduler.max_num_seqs = batch_size
+            scheduler.max_num_batched_tokens = 256
+            scheduler.cache_size = batch_cache_gib
+            self._pipe = ov_genai.ContinuousBatchingPipeline(
+                self.model_path, scheduler, self.device, config
+            )
+            self._batch = ChatBatch(ov_genai, self._pipe)
+            self._tokenizer = self._batch.tokenizer
+            return
+
         draft_obj = None
         if draft_model_path:
             logger.info("Initializing speculative decoding with draft model: %s", draft_model_path)
@@ -432,6 +453,13 @@ class OpenVINOEngine(BaseEngine):
 
     def generate(self, prompt: str, params: GenParams) -> GenResult:
         self._check_closed()
+        if self._batch is not None:
+            handle = self.stream(prompt, params)
+            for _ in iter(handle.next_chunk, None):
+                pass
+            if handle.error:
+                raise handle.error
+            return GenResult(text=handle.text, completion_tokens=self.count_tokens(handle.text))
         kwargs = {}
         adapters_config = self._build_adapters_config(params)
         if adapters_config is not None:
@@ -442,6 +470,16 @@ class OpenVINOEngine(BaseEngine):
 
     def stream(self, prompt: str, params: GenParams) -> StreamHandle:
         self._check_closed()
+        if self._batch is not None:
+            # A slow client must not block the shared native scheduler. TextStreamer
+            # emits at most one chunk per token plus its final flush.
+            handle = StreamHandle(max_chunks=params.max_new_tokens + 2)
+            config = self._build_config(params)
+            adapters = self._build_adapters_config(params)
+            if adapters is not None:
+                config.adapters = adapters
+            self._batch.submit(handle, prompt, config)
+            return handle
         handle = StreamHandle()
         config = self._build_config(params)
         pipe = self._pipe
@@ -469,6 +507,9 @@ class OpenVINOEngine(BaseEngine):
             return
         self._closed = True
         logger.info("Closing engine for '%s'", self.model_id)
+        if self._batch is not None:
+            self._batch.close()
+            self._batch = None
         self._pipe = None
         self._tokenizer = None
 
@@ -832,6 +873,8 @@ def create_engine(
     draft_model_path: str | None = None,
     kv_cache_precision: str | None = None,
     extra_properties: dict | None = None,
+    batch_size: int = 1,
+    batch_cache_gib: int = 0,
 ) -> BaseEngine:
     """Create the configured text, embedding, or vision engine."""
 
@@ -879,10 +922,14 @@ def create_engine(
             plugin_config,
             draft_model_path=draft_model_path,
         )
+    batch_options = (
+        {"batch_size": batch_size, "batch_cache_gib": batch_cache_gib} if batch_size > 1 else {}
+    )
     return OpenVINOEngine(
         model_id,
         model_path,
         device,
         plugin_config,
         draft_model_path=draft_model_path,
+        **batch_options,
     )

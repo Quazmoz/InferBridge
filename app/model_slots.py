@@ -13,16 +13,18 @@ InferBridge's manager can hold several engines. This extension makes that predic
 * **Conservative NPU policy.** Two resident engines on the Intel NPU are refused by
   default because NPU contexts are not verified to coexist.
 
-Requests already route by their exact ``model`` id to the matching engine, and every
-engine keeps its own lock, so slots serve concurrently while each slot is serialized.
+Requests route by their exact ``model`` id to the matching engine. Each engine has
+its own lifecycle lock, and optional chat batching adds generation slots.
 """
 
 from __future__ import annotations
 
 import asyncio
+import math
 from typing import Any
 
-from app import device_modes, device_replicas
+from app import device_modes, device_replicas, multimodal
+from app.errors import ChatBatchPreflightError
 from app.model_roles import ROLE_CHAT, ROLE_LABELS, ROLES, role_for_backend
 
 _INSTALL_FLAG = "_MODEL_SLOTS_INSTALLED"
@@ -106,13 +108,56 @@ def resident_for_role(manager: Any, role: str) -> str | None:
     return residents[0] if residents else None
 
 
+def _batch_size(manager: Any, cfg: Any, device: str | None) -> int:
+    size = getattr(getattr(manager, "settings", None), "chat_batch_size", 1)
+    if (
+        size == 1
+        or getattr(manager, "force_mock", False)
+        or role_for_backend(cfg.backend) != ROLE_CHAT
+        or multimodal.backend_supports_vision(cfg.backend)
+        or str(device or "").split(".", 1)[0] not in {"CPU", "GPU"}
+    ):
+        return 1
+    return size
+
+
+def batch_options(
+    manager: Any, cfg: Any, device: str, draft_model_path: str | None
+) -> dict[str, int]:
+    size = _batch_size(manager, cfg, device)
+    if size == 1 or draft_model_path:
+        return {}
+    estimate = manager.advisor.estimate_model(cfg, device=device)
+    kv_gib = _positive(estimate["kv_cache_gb"])
+    available = _positive((_snapshot(manager).get("memory") or {}).get("available_gb"))
+    if kv_gib is None or available is None:
+        raise ChatBatchPreflightError(
+            "Chat batching needs a model cache estimate and a free RAM reading. "
+            "Disable batching and try again."
+        )
+    # A shared cache must fit at least one full-length request. Spare capacity is shared
+    # across concurrent requests, not a promise that every request fits at maximum context.
+    cache = math.ceil(kv_gib * 1.1)
+    needed = estimate["runtime_memory_gb"] + cache
+    if needed + max(_MIN_RESERVE_GIB, available * _RESERVE_FRACTION) > available:
+        raise ChatBatchPreflightError(
+            f"Not enough free memory for chat batching on {device}: about {needed:.1f} GiB "
+            f"needed before reserve, {available:.1f} GiB free. Disable batching and try again."
+        )
+    return {"batch_size": size, "batch_cache_gib": cache}
+
+
 def _estimate_gib(manager: Any, model_id: str, device: str | None) -> float | None:
     cfg = manager.catalog.get(model_id)
     advisor = getattr(manager, "advisor", None)
     if cfg is None or advisor is None:
         return None
     try:
-        value = advisor.estimate_model(cfg, device=device).get("runtime_memory_gb")
+        estimate = advisor.estimate_model(cfg, device=device)
+        value = estimate.get("runtime_memory_gb")
+        kv_gib = _positive(estimate.get("kv_cache_gb"))
+        if value is not None and kv_gib is not None and _batch_size(manager, cfg, device) > 1:
+            value += math.ceil(kv_gib * 1.1)
         return round(float(value), 2) if value is not None else None
     except Exception:  # noqa: BLE001 - estimates are advisory and must never break status
         return None

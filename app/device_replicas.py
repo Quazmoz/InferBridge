@@ -1,11 +1,9 @@
 """Serve one chat model from several devices at once (CPU, GPU and NPU replicas).
 
-OpenVINO GenAI pipelines serve one request at a time, so a single loaded chat model
-queues every concurrent request behind one device while the others sit idle. A
-replica is the same model compiled on another device. Each request leases the engine
-(primary or replica) expected to finish it first, from speeds learned on real
-generations, so concurrent requests run in parallel across devices and a lone
-request goes to the device measured fastest.
+By default a pipeline serves one request at a time; batched CPU/GPU engines have
+several slots. A replica is the same model compiled on another device. Each request
+leases the engine (primary or replica) expected to finish it first, from free slots
+and speeds learned on real generations.
 
 Invariants:
 
@@ -25,10 +23,12 @@ import asyncio
 import contextlib
 import gc
 import time
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from app import device_modes
+from app.engine_capacity import EngineGate, acquire_slot, engine_lock, release_slot
 from app.errors import format_model_load_error
 from app.model_roles import ROLE_CHAT, role_for_backend
 from runtime import device_check
@@ -49,6 +49,7 @@ class Replica:
     engine: Any
     base: Any  # the primary engine this replica was built beside
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    retiring: bool = False
 
 
 def _base(device: object) -> str:
@@ -88,6 +89,10 @@ class _Load:
     queued: int = 0
     started: float | None = None
     served: int = 0
+    active: int = 0
+    overlap: int = 0
+    batch_rate: float | None = None
+    solo_rate: float | None = None
 
 
 def _load(manager: Any, model_id: str, device: str) -> _Load:
@@ -95,12 +100,14 @@ def _load(manager: Any, model_id: str, device: str) -> _Load:
     return loads.setdefault(device, _Load())
 
 
-def _service_s(manager: Any, model_id: str, device: str) -> float:
+def _service_s(manager: Any, model_id: str, device: str, *, batched: bool = False) -> float:
     """Expected seconds per generation on ``device``; unmeasured devices look fastest."""
 
     speeds = _speeds(manager).get(model_id, {})
     known = [value for value in speeds.values() if value > 0]
-    rate = speeds.get(device) or (max(known) if known else 1.0)
+    load = _load(manager, model_id, device)
+    measured = load.batch_rate if batched else load.solo_rate
+    rate = measured or speeds.get(device) or (max(known) if known else 1.0)
     return _tokens(manager).get(model_id, _DEFAULT_TOKENS) / rate
 
 
@@ -187,15 +194,17 @@ def dispatchable(manager: Any, model_id: str, primary: Any) -> list[Replica]:
     pool = _pools(manager).get(model_id)
     if not pool:
         return []
-    ready = [r for r in pool if r.base is primary]
-    if len(ready) != len(pool):
+    ready = [r for r in pool if r.base is primary and not r.retiring]
+    if any(r.base is not primary for r in pool):
         schedule_reconcile(manager, model_id)  # the primary changed; rebuild for it
     return ready
 
 
 def is_current(manager: Any, model_id: str, replica: Replica) -> bool:
-    return replica in _pools(manager).get(model_id, ()) and replica.base is manager.engines.get(
-        model_id
+    return (
+        not replica.retiring
+        and replica in _pools(manager).get(model_id, ())
+        and replica.base is manager.engines.get(model_id)
     )
 
 
@@ -217,13 +226,21 @@ async def acquire_fastest_free(
     ]
     candidates += [(r.lock, r, r.device) for r in pool]
     now = time.monotonic()
-    service = {device: _service_s(manager, model_id, device) for _, _, device in candidates}
+    service = {
+        device: _service_s(
+            manager, model_id, device, batched=isinstance(lock, EngineGate) and lock.active > 0
+        )
+        for lock, _, device in candidates
+    }
 
     def finish(candidate: tuple[asyncio.Lock, Replica | None, str]) -> float:
         lock, _, device = candidate
         load = _load(manager, model_id, device)
-        backlog = load.queued * service[device]
-        if lock.locked():
+        capacity = lock.capacity if isinstance(lock, EngineGate) else 1
+        full = lock.full() if isinstance(lock, EngineGate) else lock.locked()
+        free = 0 if full else capacity - lock.active if isinstance(lock, EngineGate) else 1
+        backlog = max(0, load.queued - free + int(not full)) / capacity * service[device]
+        if full:
             elapsed = now - (load.started if load.started is not None else now)
             backlog += max(service[device] - elapsed, 0.1 * service[device])
         return backlog + service[device]
@@ -248,7 +265,7 @@ async def _acquire_first(locks: list[asyncio.Lock]) -> int:
     """Acquire whichever lock frees first (earlier wins ties); cancellation leaks none."""
 
     while True:
-        tasks = [asyncio.ensure_future(lock.acquire()) for lock in locks]
+        tasks = [asyncio.ensure_future(acquire_slot(lock)) for lock in locks]
         cancelled: asyncio.CancelledError | None = None
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -266,15 +283,30 @@ async def _acquire_first(locks: list[asyncio.Lock]) -> int:
         keep = None if cancelled is not None or not owned else owned[0]
         for i in owned:
             if i != keep:
-                locks[i].release()
+                release_slot(locks[i])
         if cancelled is not None:
             raise cancelled
         if keep is not None:
             return keep
 
 
+@contextlib.asynccontextmanager
+async def observe_generation(manager: Any, engine: Any) -> AsyncIterator[Callable[[], bool]]:
+    """Track overlap even when the first request in a batch finishes last."""
+    load = _load(manager, str(engine.model_id), str(engine.device))
+    load.active += 1
+    if load.active > 1:
+        load.overlap += 1
+    overlap_at_start = load.overlap
+    shared_at_start = load.active > 1
+    try:
+        yield lambda: shared_at_start or load.overlap != overlap_at_start
+    finally:
+        load.active -= 1
+
+
 def record_generation(
-    manager: Any, model_id: str, engine: Any, tokens: int, seconds: float
+    manager: Any, model_id: str, engine: Any, tokens: int, seconds: float, *, batched: bool = False
 ) -> None:
     """Learn an engine's real speed (incl. prefill and contention) from one generation."""
 
@@ -285,6 +317,10 @@ def record_generation(
     load.served += 1
     speeds = _speeds(manager).setdefault(model_id, {})
     rate = tokens / seconds
+    if getattr(engine, "generation_capacity", 1) > 1:
+        bucket = "batch_rate" if batched else "solo_rate"
+        last = getattr(load, bucket)
+        setattr(load, bucket, rate if last is None else last + _ALPHA * (rate - last))
     # The first real measurement replaces any benchmark seed.
     previous = speeds.get(device) if load.served > 1 else None
     speeds[device] = rate if previous is None else previous + _ALPHA * (rate - previous)
@@ -351,14 +387,18 @@ def _close(engine: Any) -> None:
 
 
 async def _retire(manager: Any, model_id: str, replica: Replica) -> None:
-    pool = _pools(manager).get(model_id, [])
-    if replica in pool:
-        pool.remove(replica)
-    if not pool:
-        _pools(manager).pop(model_id, None)
-    # Waiting for the lock lets an in-flight request finish on this engine first.
+    replica.retiring = True
     async with replica.lock:
-        await asyncio.get_running_loop().run_in_executor(None, _close, replica.engine)
+        pool = _pools(manager).get(model_id, [])
+        if replica not in pool:
+            return
+        close = asyncio.get_running_loop().run_in_executor(None, _close, replica.engine)
+        _, cancelled = await manager._await_resilient_future(close)
+        pool.remove(replica)
+        if not pool:
+            _pools(manager).pop(model_id, None)
+        if cancelled is not None:
+            raise cancelled
 
 
 def discard_all(manager: Any, model_id: str) -> None:
@@ -404,7 +444,9 @@ async def _build(manager: Any, model_id: str, device: str, primary: Any) -> None
             if actual != device:
                 errors[device] = f"{device} is not eligible for this model (would use {actual})."
             return
-        _pools(manager).setdefault(model_id, []).append(Replica(device, engine, primary))
+        _pools(manager).setdefault(model_id, []).append(
+            Replica(device, engine, primary, engine_lock(engine))
+        )
         errors.pop(device, None)
         manager.emit_event("info", f"{name} replica ready on {device}")
 
@@ -547,6 +589,9 @@ def status(manager: Any, model_id: str, *, estimates: bool = False) -> dict[str,
                 "device": device,
                 "state": state,
                 "served": _load(manager, model_id, device).served,
+                "generation_capacity": getattr(replica.engine, "generation_capacity", 1)
+                if replica is not None
+                else 1,
                 "tokens_per_sec": _rounded(speeds.get(device)),
                 "message": errors.get(device),
             }
@@ -554,6 +599,7 @@ def status(manager: Any, model_id: str, *, estimates: bool = False) -> dict[str,
     body = {
         "model": model_id,
         "primary_device": getattr(primary, "device", None),
+        "primary_generation_capacity": getattr(primary, "generation_capacity", 1),
         "primary_served": _load(manager, model_id, str(getattr(primary, "device", ""))).served,
         "primary_tokens_per_sec": _rounded(speeds.get(getattr(primary, "device", None))),
         "targets": list(_targets(manager).get(model_id, [])),

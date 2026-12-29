@@ -329,7 +329,8 @@ internal sealed record ModelSlot(string Role, string? ModelId, string? Name, str
 }
 
 /// <summary>One device replica row from <c>/v1/models/replicas</c> or the chat slot.</summary>
-internal sealed record ReplicaCopy(string Device, string State, int Served, double? TokensPerSec, string? Message)
+internal sealed record ReplicaCopy(string Device, string State, int Served, double? TokensPerSec,
+    string? Message, int GenerationCapacity)
 {
     private static readonly string[] States = { "ready", "busy", "building", "pending", "waiting", "error" };
 
@@ -364,7 +365,7 @@ internal sealed record ReplicaCopy(string Device, string State, int Served, doub
             string? message = state == "error" && ReadText(row, "message", 300) is { } text
                 ? new string(text.Select(ch => char.IsControl(ch) ? ' ' : ch).ToArray()) : null;
             copies.Add(new ReplicaCopy(device!, state, (int)Math.Clamp(ReadNumber(row, "served") ?? 0, 0, 1e9),
-                ReadNumber(row, "tokens_per_sec"), message));
+                ReadNumber(row, "tokens_per_sec"), message, ReadCapacity(row, "generation_capacity")));
         }
         return copies;
     }
@@ -374,6 +375,10 @@ internal sealed record ReplicaCopy(string Device, string State, int Served, doub
             && value.TryGetDouble(out double number) && double.IsFinite(number) && number is >= 0 and < 1e9
             ? number : null;
 
+    internal static int ReadCapacity(JsonElement row, string name) =>
+        row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt32(out int capacity) && capacity is >= 1 and <= 8 ? capacity : 1;
+
     internal static string? ReadText(JsonElement row, string name, int maximum) =>
         row.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
             && value.GetString() is { Length: > 0 } text && text.Length <= maximum ? text : null;
@@ -381,7 +386,7 @@ internal sealed record ReplicaCopy(string Device, string State, int Served, doub
 
 /// <summary><c>GET/POST /v1/models/replicas</c>: the main copy, extra copies, and devices on offer.</summary>
 internal sealed record ReplicaStatus(string? PrimaryDevice, bool Building, IReadOnlyList<ReplicaCopy> Copies,
-    IReadOnlyList<(string Device, double? MemoryGib)> Devices)
+    IReadOnlyList<(string Device, double? MemoryGib)> Devices, int PrimaryGenerationCapacity)
 {
     public static ReplicaStatus Parse(JsonElement root)
     {
@@ -396,7 +401,7 @@ internal sealed record ReplicaStatus(string? PrimaryDevice, bool Building, IRead
         return new ReplicaStatus(primary is not null && primary.All(ch => char.IsLetterOrDigit(ch) || ch is '.' or ':' or ',')
                 ? primary : null,
             root.TryGetProperty("building", out var building) && building.ValueKind == JsonValueKind.True,
-            ReplicaCopy.ParseList(root), devices);
+            ReplicaCopy.ParseList(root), devices, ReplicaCopy.ReadCapacity(root, "primary_generation_capacity"));
     }
 }
 

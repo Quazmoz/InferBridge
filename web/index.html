@@ -2689,6 +2689,9 @@
                             device. <strong>Each copy uses about as much memory as the model again</strong>; on Intel Core
                             Ultra PCs the GPU and NPU share system RAM. Only one engine can use the NPU. Copies stay
                             until the model is unloaded or the server restarts.</p>
+                        <p class="device-combine-help">Chat batching lets one CPU or GPU copy answer several chats at
+                            once. It uses extra memory for a shared cache and is not meant to speed up one reply.
+                            The server's <code>OV_LLM_CHAT_BATCH_SIZE</code> setting enables it.</p>
                         <ul class="device-combine-members" id="device-spread-devices" aria-label="Devices for this chat model"></ul>
                         <p class="device-combine-status" id="device-spread-status" role="status" aria-live="polite"></p>
                         <button type="button" class="device-combine-use" id="device-spread-apply" disabled>Apply</button>
@@ -4022,6 +4025,10 @@
                     if (row.state === 'error' && row.message) detail += ` · ${String(row.message).slice(0, 240)}`;
                 } else {
                     detail = gib ? `not used · needs about ${gib} GB more memory` : 'not used';
+                }
+                const capacity = isPrimary ? body.primary_generation_capacity : row?.generation_capacity;
+                if (Number.isInteger(capacity) && capacity > 1 && capacity <= 8) {
+                    detail += ` · up to ${capacity} chats at once`;
                 }
                 box.setAttribute('aria-label', `${device}: ${detail}`);
                 box.addEventListener('change', () => { deviceSpreadApply.disabled = false; });

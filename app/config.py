@@ -116,6 +116,7 @@ class Settings:
     cors_origins: str = ""
     rate_limit: int = 0
     max_request_body_mb: int = 40
+    chat_batch_size: int = 1
 
     def __post_init__(self) -> None:
         from app.conversion_stream_safety import install_conversion_stream_safety
@@ -195,6 +196,7 @@ class Settings:
             cors_origins=os.environ.get("OV_LLM_CORS_ORIGINS", ""),
             rate_limit=_int_env("OV_LLM_RATE_LIMIT", 0, minimum=0),
             max_request_body_mb=_int_env("OV_LLM_MAX_REQUEST_BODY_MB", 40, minimum=1),
+            chat_batch_size=_int_env("OV_LLM_CHAT_BATCH_SIZE", 1, minimum=1, maximum=8),
         )
 
     def replace(self, **changes) -> Settings:

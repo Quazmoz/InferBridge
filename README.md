@@ -209,6 +209,12 @@ Linux binaries require glibc 2.35 or newer; Alpine/musl is unsupported. Linux CP
 
 Details: [Device replicas](docs/DEVICE_SUPPORT.md#device-replicas-use-cpu-gpu-and-npu-together).
 
+**Chat batching (optional).** To serve several chats with one CPU or GPU copy, set
+`OV_LLM_CHAT_BATCH_SIZE` to `2`–`8` before starting the server. It is off by default:
+it can finish more requests per minute, but does not speed up a single reply. It
+allocates extra RAM for a shared cache, not another model copy. **More devices** in
+both apps shows the number of chats each copy can handle at once.
+
 Discover actual targets using System Doctor, `--check-devices` or `GET /v1/devices`. Use the device-combination builder or `GET /v1/devices/modes` for backend-specific capability checks. Device discovery, compilation and measured execution are distinct evidence levels.
 
 ### Context, memory and quantization

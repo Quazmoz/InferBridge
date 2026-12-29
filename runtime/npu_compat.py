@@ -235,6 +235,8 @@ def create_engine(
     max_response_len: int | None = None,
     kv_cache_precision: str | None = None,
     extra_properties: dict | None = None,
+    batch_size: int = 1,
+    batch_cache_gib: int = 0,
 ) -> engine.BaseEngine:
     """Create an engine, adding complete context configuration for direct NPUs."""
 
@@ -245,6 +247,9 @@ def create_engine(
         or not is_direct_npu(normalized)
         or "rerank" in str(backend or "").lower()
     ):
+        batch_options = (
+            {"batch_size": batch_size, "batch_cache_gib": batch_cache_gib} if batch_size > 1 else {}
+        )
         return _ORIGINAL_CREATE_ENGINE(
             model_id=model_id,
             model_path=model_path,
@@ -256,6 +261,7 @@ def create_engine(
             draft_model_path=draft_model_path,
             kv_cache_precision=kv_cache_precision,
             extra_properties=extra_properties,
+            **batch_options,
         )
 
     backend_lower = backend.lower()

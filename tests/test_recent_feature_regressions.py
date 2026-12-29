@@ -88,6 +88,16 @@ def test_embedding_model_cannot_be_used_as_speculative_draft(tmp_path: Path) -> 
         assert MODEL_ID not in client.app.state.manager.load_tasks
 
 
+def test_missing_draft_path_is_not_echoed(tmp_path: Path) -> None:
+    with _client(tmp_path) as client:
+        response = client.post(
+            "/v1/models/load",
+            json={"model": MODEL_ID, "draft_model": str(tmp_path / "private-draft")},
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Draft model path does not exist or is not a directory."
+
+
 def test_custom_embedding_registration_preserves_backend(tmp_path: Path, monkeypatch) -> None:
     async def granted_access(self, source_model, **kwargs):
         return {"code": "hf_access_granted"}
