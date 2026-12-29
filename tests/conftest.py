@@ -34,7 +34,11 @@ def isolate_desktop_keyring(monkeypatch):
 @pytest.fixture(autouse=True)
 def isolate_cluster_state(monkeypatch, tmp_path):
     # Never read a developer's real paired peers (or poll real PCs) from unit tests.
-    from app import cluster
+    # Dependency-light CI jobs lack httpx; without it no test can build a ClusterService.
+    try:
+        from app import cluster
+    except ModuleNotFoundError:
+        return
     from app.config import Settings
 
     default = Settings.__dataclass_fields__["cluster_file"].default
